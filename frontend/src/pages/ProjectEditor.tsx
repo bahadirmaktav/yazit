@@ -52,10 +52,6 @@ export default function ProjectEditor() {
   const [projectName, setProjectName] = useState('Proje')
   const [selectedInterface, setSelectedInterface] = useState<Interface | null>(null)
   const [typesMode, setTypesMode] = useState<TypesPanelMode>('normal')
-  // Arayüz seçilince tipler paneli tüm sütunu kaplıyorsa geri al, düzenleme alanı görünsün
-  useEffect(() => {
-    if (selectedInterface) setTypesMode((m) => (m === 'max' ? 'normal' : m))
-  }, [selectedInterface])
 
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
@@ -243,7 +239,7 @@ export default function ProjectEditor() {
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
-          <div className={`flex-1 min-h-0 overflow-hidden ${typesMode === 'max' ? 'hidden' : ''}`}>
+          <div className="flex-1 min-h-0 overflow-hidden">
             {selectedInterface ? (
               <RightPanel
                 projectId={pid}

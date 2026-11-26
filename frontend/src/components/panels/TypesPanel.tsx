@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Braces, ChevronDown, ChevronRight, ChevronUp, Maximize2, Minimize2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Braces, ChevronDown, ChevronRight, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react'
 import { typesApi } from '../../api/client'
 import type { CustomType, CustomTypeKind } from '../../api/types'
 import Modal from '../ui/Modal'
@@ -14,12 +14,12 @@ interface Props {
   projectId: number
   types: CustomType[]
   onChanged: () => void
-  /** normal: yeniden boyutlanabilir · min: yalnızca başlık · max: sol sütunun tamamı */
+  /** normal: yeniden boyutlanabilir · min: yalnızca başlık */
   mode: TypesPanelMode
   onModeChange: (mode: TypesPanelMode) => void
 }
 
-export type TypesPanelMode = 'normal' | 'min' | 'max'
+export type TypesPanelMode = 'normal' | 'min'
 
 const MIN_TYPES_H = 80
 
@@ -293,7 +293,7 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
 
   return (
     <>
-      <div className={`bg-white ${mode === 'max' ? 'flex-1 min-h-0 flex flex-col' : 'flex-shrink-0'}`}>
+      <div className="bg-white flex-shrink-0">
         <div className="relative h-px bg-edge group flex-shrink-0">
           <div
             onMouseDown={mode === 'normal' ? startResize : undefined}
@@ -317,7 +317,7 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
           >
             <Plus size={12} /> Tip ekle
           </button>
-          <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l border-violet-500/15">
+          <div className="flex items-center pl-1.5 ml-1 border-l border-violet-500/15">
             {mode === 'min' ? (
               <button onClick={() => onModeChange('normal')} title="Geri yükle" className={panelCtrl}>
                 <ChevronUp size={15} />
@@ -327,22 +327,13 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
                 <ChevronDown size={15} />
               </button>
             )}
-            {mode === 'max' ? (
-              <button onClick={() => onModeChange('normal')} title="Geri yükle" className={panelCtrl}>
-                <Minimize2 size={13} />
-              </button>
-            ) : (
-              <button onClick={() => onModeChange('max')} title="Büyüt" className={panelCtrl}>
-                <Maximize2 size={13} />
-              </button>
-            )}
           </div>
         </div>
 
         {/* Two-column content */}
         <div
           style={mode === 'normal' ? { height: contentHeight } : undefined}
-          className={`flex overflow-hidden ${mode === 'max' ? 'flex-1 min-h-0' : ''} ${mode === 'min' ? 'hidden' : ''}`}
+          className={`flex overflow-hidden ${mode === 'min' ? 'hidden' : ''}`}
         >
           {/* Left: Custom types */}
           <div className="flex-1 overflow-y-auto p-3 space-y-1.5 min-w-0">
