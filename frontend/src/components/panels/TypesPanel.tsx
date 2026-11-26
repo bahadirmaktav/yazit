@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Braces, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { typesApi } from '../../api/client'
 import type { CustomType, CustomTypeKind } from '../../api/types'
 import Modal from '../ui/Modal'
 import {
-  btnDanger, btnGhost, btnPrimary, iconBtn, iconBtnDanger, inputCls, labelCls,
-  sectionLabel, segment, segmentGroup,
+  PANEL_TONE, btnDanger, btnGhost, btnPrimary, iconBtn, iconBtnDanger, inputCls, labelCls,
+  panelLabel, panelTile, sectionLabel, segment, segmentGroup,
 } from '../ui/styles'
 
 type CollectionKind = 'list' | 'array' | null
@@ -294,14 +294,17 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
           />
         </div>
         {/* Header */}
-        <div className="flex items-center justify-between px-5 h-11 border-b border-edge">
-          <h4 className={sectionLabel}>
-            Tipler <span className="font-medium">· {types.length}</span>
+        <div className={`flex items-center justify-between px-5 h-12 ${PANEL_TONE.violet.head}`}>
+          <h4 className="flex items-center gap-2.5">
+            <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Braces size={13} /></span>
+            <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>
+              Tipler <span className="font-medium opacity-70">· {types.length}</span>
+            </span>
           </h4>
           <button
             onClick={() => { setAddTypeOpen(true); setTypeForm({ name: '', kind: 'STRUCT', base_type: 'uint8' }) }}
-            className="flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-brand
-                       bg-brand/[0.06] hover:bg-brand/[0.12] transition-colors"
+            className="flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-violet-700
+                       bg-white border border-violet-500/20 hover:bg-violet-50 transition-colors"
           >
             <Plus size={12} /> Tip ekle
           </button>

@@ -6,7 +6,9 @@ import ReactFlow, {
   type Edge, type EdgeMouseHandler, type Node,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
-import { ArrowLeft, ChevronRight, Code2, Cpu, GitBranch, MousePointerClick, Plus } from 'lucide-react'
+import {
+  ArrowLeft, ChevronRight, Code2, Cpu, FlaskConical, GitBranch, MousePointerClick, Plus, Workflow,
+} from 'lucide-react'
 
 import { codegenApi, componentsApi, interfacesApi, projectsApi, typesApi } from '../api/client'
 import type { Component, CustomType, GeneratedFile, Interface } from '../api/types'
@@ -19,7 +21,9 @@ import TestToolPanel from '../components/panels/TestToolPanel'
 import TypesPanel from '../components/panels/TypesPanel'
 import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
-import { btnGhost, btnPrimary, inputCls, labelCls, sectionLabel } from '../components/ui/styles'
+import {
+  PANEL_TONE, btnGhost, btnPrimary, inputCls, labelCls, panelLabel, panelTile,
+} from '../components/ui/styles'
 
 const nodeTypes = { component: ComponentNode }
 const edgeTypes = { interface: InterfaceEdge }
@@ -196,9 +200,9 @@ export default function ProjectEditor() {
   const customTypeNames = useMemo(() => customTypes.map((t) => t.name), [customTypes])
 
   const TABS = [
-    { key: 'canvas', label: 'Canvas' },
-    { key: 'code', label: 'Kod önizleme' },
-    { key: 'test', label: 'Test aracı' },
+    { key: 'canvas', label: 'Canvas', icon: Workflow },
+    { key: 'code', label: 'Kod önizleme', icon: Code2 },
+    { key: 'test', label: 'Test aracı', icon: FlaskConical },
   ] as const
 
   return (
@@ -243,7 +247,12 @@ export default function ProjectEditor() {
                 onClose={() => setSelectedInterface(null)}
               />
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-center px-8">
+              <div className="h-full flex flex-col">
+              <div className={`flex items-center gap-2.5 px-5 h-12 flex-shrink-0 ${PANEL_TONE.brand.head}`}>
+                <span className={`${panelTile} ${PANEL_TONE.brand.tile}`}><GitBranch size={13} /></span>
+                <span className={`${panelLabel} ${PANEL_TONE.brand.label}`}>Arayüz</span>
+              </div>
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-8">
                 <span className="w-12 h-12 rounded-2xl bg-brand/[0.07] text-brand flex items-center justify-center">
                   <MousePointerClick size={20} />
                 </span>
@@ -252,6 +261,7 @@ export default function ProjectEditor() {
                   Servisleri, mesajları ve parametreleri düzenlemek için canvas'taki bir bağlantıya
                   ya da alttaki listeden bir arayüze tıkla.
                 </p>
+              </div>
               </div>
             )}
           </div>
@@ -271,20 +281,25 @@ export default function ProjectEditor() {
         <div className="flex flex-col flex-shrink-0 overflow-hidden" style={{ width: rightWidth }}>
 
           {/* Sekmeler */}
-          <div className="flex items-center h-12 px-3 flex-shrink-0 border-b border-edge bg-white">
-            <div className="flex gap-1 p-1 rounded-lg bg-canvas border border-edge">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => setRightTab(tab.key)}
-                  className={`h-7 px-3 rounded-md text-xs font-medium transition-colors
-                    ${rightTab === tab.key
-                      ? 'bg-white text-ink shadow-sm border border-edge'
-                      : 'text-ink-soft hover:text-ink border border-transparent'}`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+          <div className={`flex items-center h-12 px-3 flex-shrink-0 bg-white ${PANEL_TONE.sky.head}`}>
+            <div className="flex gap-1 p-1 rounded-lg bg-sky-600/[0.07] border border-sky-500/15">
+              {TABS.map((tab) => {
+                const active = rightTab === tab.key
+                const Icon = tab.icon
+                return (
+                  <button
+                    key={tab.key}
+                    onClick={() => setRightTab(tab.key)}
+                    className={`flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-colors
+                      ${active
+                        ? 'bg-white text-sky-800 shadow-sm border border-sky-500/20'
+                        : 'text-ink-soft hover:text-ink border border-transparent'}`}
+                  >
+                    <Icon size={13} className={active ? 'text-sky-600' : 'text-ink-mute'} />
+                    {tab.label}
+                  </button>
+                )
+              })}
             </div>
           </div>
 
@@ -379,10 +394,14 @@ export default function ProjectEditor() {
             style={{ height: bottomHeight }}
           >
             {/* Bileşenler */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5 border-r border-edge">
-              <p className={`${sectionLabel} px-1 mb-2`}>
-                Bileşenler <span className="font-medium">· {components.length}</span>
-              </p>
+            <div className="flex-1 min-w-0 flex flex-col border-r border-edge">
+              <div className={`flex items-center gap-2.5 px-4 h-12 flex-shrink-0 ${PANEL_TONE.teal.head}`}>
+                <span className={`${panelTile} ${PANEL_TONE.teal.tile}`}><Cpu size={13} /></span>
+                <span className={`${panelLabel} ${PANEL_TONE.teal.label}`}>
+                  Bileşenler <span className="font-medium opacity-70">· {components.length}</span>
+                </span>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
               {components.length === 0
                 ? <p className="text-xs text-ink-mute px-1">Henüz bileşen yok.</p>
                 : (
@@ -407,13 +426,18 @@ export default function ProjectEditor() {
                   </div>
                 )
               }
+              </div>
             </div>
 
             {/* Arayüzler */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5">
-              <p className={`${sectionLabel} px-1 mb-2`}>
-                Arayüzler <span className="font-medium">· {interfaces.length}</span>
-              </p>
+            <div className="flex-1 min-w-0 flex flex-col">
+              <div className={`flex items-center gap-2.5 px-4 h-12 flex-shrink-0 ${PANEL_TONE.teal.head}`}>
+                <span className={`${panelTile} ${PANEL_TONE.teal.tile}`}><GitBranch size={13} /></span>
+                <span className={`${panelLabel} ${PANEL_TONE.teal.label}`}>
+                  Arayüzler <span className="font-medium opacity-70">· {interfaces.length}</span>
+                </span>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
               {interfaces.length === 0
                 ? <p className="text-xs text-ink-mute px-1">Henüz arayüz yok.</p>
                 : (
@@ -443,6 +467,7 @@ export default function ProjectEditor() {
                   </div>
                 )
               }
+              </div>
             </div>
           </div>}
         </div>

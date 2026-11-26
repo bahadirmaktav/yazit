@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import {
-  ArrowLeftRight, Braces, ChevronDown, ChevronRight, GripVertical, Layers,
+  ArrowLeftRight, Braces, ChevronDown, ChevronRight, GitBranch, GripVertical, Layers,
   MousePointerClick, Pencil, Plus, Trash2, X,
 } from 'lucide-react'
 import {
@@ -15,7 +15,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { messagesApi, parametersApi, servicesApi } from '../../api/client'
 import type { Component, Interface, Message, MessageDirection, Parameter, Service } from '../../api/types'
 import {
-  btnGhost, btnPrimary, dashedAdd, iconBtn, iconBtnDanger, inputCls, labelCls, sectionLabel, segment, segmentGroup,
+  PANEL_TONE, btnGhost, btnPrimary, dashedAdd, iconBtn, iconBtnDanger, inputCls, labelCls, panelLabel, panelTile,
+  sectionLabel, segment, segmentGroup,
 } from '../ui/styles'
 
 const PRIMITIVES = [
@@ -295,17 +296,19 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
   return (
     <div className="flex flex-col h-full bg-white">
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-4 border-b border-edge flex-shrink-0">
-        <div className="min-w-0">
-          <p className={sectionLabel}>Arayüz</p>
-          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-ink truncate">{iface.name}</h2>
-          <div className="mt-2 flex items-center gap-1.5 text-xs">
-            <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compA?.name}</span>
-            <ArrowLeftRight size={12} className="text-ink-mute" />
-            <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compB?.name}</span>
+      <div className={`flex items-center justify-between gap-3 px-5 h-12 flex-shrink-0 ${PANEL_TONE.brand.head}`}>
+        <div className="min-w-0 flex items-center gap-2.5">
+          <span className={`${panelTile} ${PANEL_TONE.brand.tile}`}><GitBranch size={13} /></span>
+          <span className={`${panelLabel} ${PANEL_TONE.brand.label} flex-shrink-0`}>Arayüz</span>
+          <span className="h-4 w-px bg-brand/20 flex-shrink-0" />
+          <h2 className="text-sm font-semibold text-ink truncate">{iface.name}</h2>
+          <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <span className="px-2 py-0.5 rounded-md bg-white border border-brand/15 font-medium text-ink truncate">{compA?.name}</span>
+            <ArrowLeftRight size={12} className="text-brand/60 flex-shrink-0" />
+            <span className="px-2 py-0.5 rounded-md bg-white border border-brand/15 font-medium text-ink truncate">{compB?.name}</span>
           </div>
         </div>
-        <button onClick={onClose} title="Kapat" className={`${iconBtn} mt-0.5`}>
+        <button onClick={onClose} title="Kapat" className={`${iconBtn} flex-shrink-0`}>
           <X size={16} />
         </button>
       </div>
