@@ -193,6 +193,7 @@ Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run
 ## Conventions
 
 - Commit'ler **Conventional Commits** formatında ve **İngilizce** (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:` …). Commit mesajlarına `Co-Authored-By` satırı **eklenmez**.
+- Uygun noktalarda (mantıksal olarak tamamlanmış, build'i geçen her iş parçasından sonra) **sormadan commit at**; her commit tek bir konuyu kapsasın. Push yalnızca istendiğinde yapılır.
 - Tasarım kararları ve geçici plan notları için `.plans/` klasörünü kullan (gitignore'da).
 
 ## Key Constraints
