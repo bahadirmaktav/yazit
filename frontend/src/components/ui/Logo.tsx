@@ -1,24 +1,20 @@
 interface Props {
-  size?: 'sm' | 'lg'
+  size?: 'sm' | 'xl'
 }
 
-/** YAZIT kelime markası: koyu kare içinde "Y" + aralıklı harflerle ad. */
+/** YAZIT kelime markası — Space Grotesk, sonunda marka renginde nokta. */
 export default function Logo({ size = 'sm' }: Props) {
-  const lg = size === 'lg'
-  return (
-    <div className="flex items-center gap-2.5 select-none">
-      <div
-        className={`flex items-center justify-center rounded-lg bg-zinc-900 text-white font-semibold
-          ${lg ? 'w-10 h-10 text-lg' : 'w-7 h-7 text-sm'}`}
-      >
-        Y
-      </div>
-      <span
-        className={`font-semibold tracking-[0.25em] text-zinc-900
-          ${lg ? 'text-xl' : 'text-sm'}`}
-      >
-        YAZIT
+  if (size === 'xl') {
+    return (
+      <span className="font-display font-bold text-6xl tracking-[-0.04em] leading-none select-none
+                       bg-gradient-to-br from-ink via-ink to-brand bg-clip-text text-transparent">
+        YAZIT<span className="text-brand">.</span>
       </span>
-    </div>
+    )
+  }
+  return (
+    <span className="font-display font-bold text-lg tracking-[-0.03em] text-ink select-none">
+      YAZIT<span className="text-brand">.</span>
+    </span>
   )
 }

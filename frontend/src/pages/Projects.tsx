@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowUpRight, LogOut, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowUpRight, FolderPlus, LogOut, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { authApi, projectsApi } from '../api/client'
 import { useAuthStore } from '../store/authStore'
 import type { Project } from '../api/types'
@@ -8,15 +8,27 @@ import Modal from '../components/ui/Modal'
 import Logo from '../components/ui/Logo'
 
 const inputClass =
-  'w-full bg-white border border-zinc-200 rounded-lg px-3.5 py-2.5 text-sm text-zinc-900 ' +
-  'placeholder-zinc-400 focus:outline-none focus:border-zinc-900 focus:ring-4 focus:ring-zinc-900/5 transition'
+  'w-full bg-white border border-line rounded-xl px-3.5 py-2.5 text-sm text-ink ' +
+  'placeholder-ink-mute focus:outline-none focus:border-brand/60 focus:ring-4 focus:ring-brand/10 transition'
 
 const primaryBtn =
-  'inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-medium ' +
-  'px-3.5 py-2 rounded-lg transition-colors disabled:opacity-40'
+  'inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium text-white ' +
+  'bg-gradient-to-b from-brand to-brand-hover shadow-[0_6px_16px_-6px_rgba(80,70,229,0.6)] ' +
+  'hover:brightness-110 transition disabled:opacity-40 disabled:shadow-none'
 
 const ghostBtn =
-  'px-3.5 py-2 text-sm text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition-colors'
+  'px-4 py-2.5 text-sm text-ink-soft hover:text-ink hover:bg-paper rounded-xl transition-colors'
+
+/** Proje kartı rozeti için id'ye bağlı sabit renk */
+const BADGE_COLORS = [
+  'from-indigo-400 to-indigo-600',
+  'from-sky-400 to-sky-600',
+  'from-emerald-400 to-emerald-600',
+  'from-amber-400 to-orange-500',
+  'from-rose-400 to-rose-600',
+  'from-violet-400 to-fuchsia-500',
+]
+const badgeColor = (id: number) => BADGE_COLORS[id % BADGE_COLORS.length]
 
 export default function Projects() {
   const [projects, setProjects] = useState<Project[]>([])
@@ -109,7 +121,7 @@ export default function Projects() {
       onSubmit={(e) => { e.preventDefault(); onSubmit() }}
     >
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-zinc-600">Proje adı</label>
+        <label className="block text-xs font-medium text-ink-soft">Proje adı</label>
         <input
           autoFocus
           value={formName}
@@ -119,8 +131,8 @@ export default function Projects() {
         />
       </div>
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-zinc-600">
-          Açıklama <span className="text-zinc-400 font-normal">(isteğe bağlı)</span>
+        <label className="block text-xs font-medium text-ink-soft">
+          Açıklama <span className="text-ink-mute font-normal">(isteğe bağlı)</span>
         </label>
         <textarea
           rows={3}
@@ -137,25 +149,32 @@ export default function Projects() {
   )
 
   return (
-    <div className="min-h-screen bg-white text-zinc-900">
+    <div className="relative min-h-screen bg-paper text-ink">
+      {/* Üstte hafif marka rengi parıltısı */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-80
+                   bg-[radial-gradient(60%_100%_at_50%_0%,rgba(80,70,229,0.10),transparent)]"
+      />
+
       {/* Header */}
-      <header className="border-b border-zinc-100">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-20 border-b border-line/70 bg-paper/75 backdrop-blur-lg">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <Logo />
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1">
             {username && (
-              <div className="flex items-center gap-2 text-sm text-zinc-600">
-                <span className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 text-xs font-medium
-                                 flex items-center justify-center uppercase">
+              <div className="flex items-center gap-2.5 pl-1 pr-3 py-1 rounded-full bg-white border border-line text-sm">
+                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-brand to-fuchsia-500 text-white
+                                 text-xs font-semibold flex items-center justify-center uppercase">
                   {username.slice(0, 1)}
                 </span>
-                <span className="hidden sm:inline">{username}</span>
+                <span className="hidden sm:inline text-ink-soft">{username}</span>
               </div>
             )}
             <button
               onClick={handleLogout}
               title="Çıkış yap"
-              className="p-2 text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition-colors"
+              className="ml-1 p-2.5 text-ink-mute hover:text-ink hover:bg-white rounded-full transition-colors"
             >
               <LogOut size={16} />
             </button>
@@ -163,68 +182,81 @@ export default function Projects() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-6 py-12">
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8">
+      <main className="relative max-w-6xl mx-auto px-6 pt-14 pb-20">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-10">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Projeler</h1>
-            <p className="mt-1 text-sm text-zinc-500">
-              {loading ? ' ' : `${projects.length} proje`}
-            </p>
+            <p className="text-xs font-medium uppercase tracking-[0.18em] text-brand">Çalışma alanı</p>
+            <h1 className="mt-2 font-display text-4xl font-semibold tracking-tight">
+              Projeler
+              {!loading && projects.length > 0 && (
+                <span className="ml-3 align-middle text-sm font-sans font-medium text-ink-mute
+                                 bg-white border border-line rounded-full px-2.5 py-0.5">
+                  {projects.length}
+                </span>
+              )}
+            </h1>
           </div>
           <div className="flex items-center gap-2">
             {projects.length > 0 && (
               <div className="relative">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-mute" />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Ara"
-                  className="w-48 bg-zinc-50 border border-transparent rounded-lg pl-9 pr-3 py-2 text-sm
-                             placeholder-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-200 transition"
+                  placeholder="Proje ara"
+                  className="w-56 bg-white border border-line rounded-xl pl-10 pr-3 py-2.5 text-sm
+                             placeholder-ink-mute focus:outline-none focus:border-brand/60
+                             focus:ring-4 focus:ring-brand/10 transition"
                 />
               </div>
             )}
             <button onClick={openCreate} className={primaryBtn}>
-              <Plus size={15} /> Yeni proje
+              <Plus size={16} /> Yeni proje
             </button>
           </div>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-32 rounded-xl bg-zinc-50 animate-pulse" />
+              <div key={i} className="h-44 rounded-2xl bg-white/70 border border-line animate-pulse" />
             ))}
           </div>
         ) : projects.length === 0 ? (
-          <div className="border border-dashed border-zinc-200 rounded-2xl py-20 flex flex-col items-center text-center">
-            <p className="text-sm font-medium">Henüz proje yok</p>
-            <p className="mt-1 text-sm text-zinc-500 max-w-xs">
+          <div className="rounded-3xl border border-line bg-white/70 py-20 flex flex-col items-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-brand-soft text-brand flex items-center justify-center">
+              <FolderPlus size={24} />
+            </div>
+            <p className="mt-5 font-display text-lg font-semibold">Henüz proje yok</p>
+            <p className="mt-1 text-sm text-ink-soft max-w-xs">
               Bileşenlerinizi ve aralarındaki arayüzleri tanımlamak için ilk projenizi oluşturun.
             </p>
             <button onClick={openCreate} className={`${primaryBtn} mt-6`}>
-              <Plus size={15} /> Proje oluştur
+              <Plus size={16} /> Proje oluştur
             </button>
           </div>
         ) : filtered.length === 0 ? (
-          <p className="py-16 text-center text-sm text-zinc-500">"{query}" ile eşleşen proje yok.</p>
+          <p className="py-16 text-center text-sm text-ink-soft">"{query}" ile eşleşen proje yok.</p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filtered.map((p) => (
               <div
                 key={p.id}
                 onClick={() => navigate(`/projects/${p.id}`)}
-                className="group relative h-36 flex flex-col rounded-xl border border-zinc-200 bg-white p-5
-                           cursor-pointer transition hover:border-zinc-300 hover:shadow-[0_8px_30px_-12px_rgba(0,0,0,0.12)]"
+                className="group relative h-44 flex flex-col rounded-2xl border border-line bg-white p-5
+                           cursor-pointer transition duration-200
+                           hover:-translate-y-0.5 hover:border-brand/30
+                           hover:shadow-[0_18px_40px_-20px_rgba(80,70,229,0.35)]"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="w-9 h-9 rounded-lg bg-zinc-100 text-zinc-700 text-sm font-semibold
-                                  flex items-center justify-center uppercase">
+                  <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${badgeColor(p.id)}
+                                   text-white font-display text-lg font-semibold uppercase
+                                   flex items-center justify-center shadow-sm`}>
                     {p.name.slice(0, 1)}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === p.id ? null : p.id) }}
-                    className={`p-1.5 rounded-md text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition
+                    className={`p-1.5 rounded-lg text-ink-mute hover:text-ink hover:bg-paper transition
                       ${menuFor === p.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                     title="Seçenekler"
                   >
@@ -233,34 +265,34 @@ export default function Projects() {
                 </div>
 
                 <div className="mt-auto min-w-0">
-                  <div className="flex items-center gap-1">
-                    <h3 className="font-medium truncate">{p.name}</h3>
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-display text-[17px] font-semibold truncate">{p.name}</h3>
                     <ArrowUpRight
-                      size={14}
-                      className="flex-shrink-0 text-zinc-400 opacity-0 -translate-x-1 transition
-                                 group-hover:opacity-100 group-hover:translate-x-0"
+                      size={15}
+                      className="flex-shrink-0 text-brand opacity-0 -translate-x-1 translate-y-1 transition
+                                 group-hover:opacity-100 group-hover:translate-x-0 group-hover:translate-y-0"
                     />
                   </div>
-                  <p className="text-sm text-zinc-500 truncate mt-0.5">
-                    {p.description || 'Açıklama yok'}
+                  <p className="text-sm text-ink-soft line-clamp-2 mt-1">
+                    {p.description || <span className="text-ink-mute">Açıklama yok</span>}
                   </p>
                 </div>
 
                 {menuFor === p.id && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute right-4 top-12 z-10 w-40 rounded-lg border border-zinc-200 bg-white py-1
-                               shadow-[0_10px_30px_-10px_rgba(0,0,0,0.2)]"
+                    className="absolute right-4 top-12 z-10 w-40 rounded-xl border border-line bg-white p-1
+                               shadow-[0_16px_40px_-12px_rgba(0,0,0,0.18)]"
                   >
                     <button
                       onClick={() => openEdit(p)}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-ink rounded-lg hover:bg-paper"
                     >
                       <Pencil size={14} /> Düzenle
                     </button>
                     <button
                       onClick={() => { setMenuFor(null); setDeleteProject(p) }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-600 rounded-lg hover:bg-rose-50"
                     >
                       <Trash2 size={14} /> Sil
                     </button>
@@ -268,6 +300,19 @@ export default function Projects() {
                 )}
               </div>
             ))}
+
+            {/* Yeni proje kısayol kartı */}
+            {!query && (
+              <button
+                onClick={openCreate}
+                className="h-44 rounded-2xl border border-dashed border-line text-ink-mute
+                           flex flex-col items-center justify-center gap-2 transition
+                           hover:border-brand/40 hover:text-brand hover:bg-white/60"
+              >
+                <Plus size={20} />
+                <span className="text-sm font-medium">Yeni proje</span>
+              </button>
+            )}
           </div>
         )}
       </main>
@@ -281,15 +326,15 @@ export default function Projects() {
       </Modal>
 
       <Modal tone="light" open={!!deleteProject} onClose={() => setDeleteProject(null)} title="Projeyi sil">
-        <p className="text-sm text-zinc-600">
-          <span className="font-medium text-zinc-900">{deleteProject?.name}</span> projesi ve içindeki tüm
+        <p className="text-sm text-ink-soft">
+          <span className="font-medium text-ink">{deleteProject?.name}</span> projesi ve içindeki tüm
           bileşen, arayüz ve tipler kalıcı olarak silinecek.
         </p>
         <div className="flex gap-2 justify-end pt-6">
           <button onClick={() => setDeleteProject(null)} className={ghostBtn}>İptal</button>
           <button
             onClick={handleDelete}
-            className="px-3.5 py-2 text-sm font-medium bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+            className="px-4 py-2.5 text-sm font-medium bg-rose-600 hover:bg-rose-700 text-white rounded-xl transition-colors"
           >
             Sil
           </button>
