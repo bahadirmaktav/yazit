@@ -16,11 +16,13 @@ import {
 
 type RuntimeRole = 'SERVER' | 'CLIENT'
 
-// Rol, simüle edilen karşı bileşenin (test ajanının) rolüdür. SERVER ise ajan bu
-// makinede dinler; host yalnızca CLIENT rolünde (gerçek bileşenin adresi) anlamlıdır.
+// Rol, simüle edilen karşı bileşenin (test ajanının) rolüdür. SERVER ise ajan tüm ağ
+// arayüzlerinde dinler (başka kartlar da bağlanabilir); host yalnızca CLIENT rolünde
+// (gerçek bileşenin adresi) anlamlıdır.
 const LOCAL_HOST = '127.0.0.1'
+const LISTEN_ALL = '0.0.0.0'
 const effectiveHost = (cfg: { role: RuntimeRole; host: string }) =>
-  cfg.role === 'SERVER' ? LOCAL_HOST : cfg.host.trim() || LOCAL_HOST
+  cfg.role === 'SERVER' ? LISTEN_ALL : cfg.host.trim() || LOCAL_HOST
 type StepDirection = 'OUT' | 'IN'
 
 type LinkConfig = {
@@ -1125,17 +1127,25 @@ export default function TestToolRunnerPage() {
                                           <option value="CLIENT">CLIENT</option>
                                         </select>
                                       </label>
-                                      <label className="block">
-                                        <span className={miniLabel}>Host</span>
-                                        <input
-                                          value={cfg.role === 'SERVER' ? LOCAL_HOST : cfg.host}
-                                          disabled={disabled || cfg.role === 'SERVER'}
-                                          title={cfg.role === 'SERVER' ? `${peer.name} simülatörü bu makinede dinler` : `Gerçek bileşenin adresi`}
-                                          onChange={(e) => updateConfig(component.id, peer.id, { host: e.target.value })}
-                                          className={`${smallInput} font-mono`}
-                                          placeholder="127.0.0.1"
-                                        />
-                                      </label>
+                                      {cfg.role === 'SERVER' ? (
+                                        <div className="flex items-end pb-1.5">
+                                          <p className="text-[11px] leading-snug text-ink-mute">
+                                            {peer.name} simülatörü bu makinede tüm ağ arayüzlerinde dinler
+                                          </p>
+                                        </div>
+                                      ) : (
+                                        <label className="block">
+                                          <span className={miniLabel}>Host</span>
+                                          <input
+                                            value={cfg.host}
+                                            disabled={disabled}
+                                            title={`${component.name} bileşeninin adresi`}
+                                            onChange={(e) => updateConfig(component.id, peer.id, { host: e.target.value })}
+                                            className={`${smallInput} font-mono`}
+                                            placeholder="127.0.0.1"
+                                          />
+                                        </label>
+                                      )}
                                       <label className="block">
                                         <span className={miniLabel}>Port</span>
                                         <input

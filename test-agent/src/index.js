@@ -306,11 +306,14 @@ function connectLink(link, runState) {
     return Promise.reject(new Error('Gecersiz baglanti portu'))
   }
 
+  // 0.0.0.0 yalnızca dinleme adresidir; ona bağlanılamaz. Rol fallback'lerinde
+  // client yerelden bağlanır, server ise tüm arayüzlerde dinler.
+  const clientHost = host === '0.0.0.0' ? '127.0.0.1' : host
   const connectAsClient = () => new Promise((resolve, reject) => {
-    const socket = net.createConnection({ host, port })
+    const socket = net.createConnection({ host: clientHost, port })
     const timeout = setTimeout(() => {
       socket.destroy()
-      reject(new Error(`${host}:${port} baglantisi zaman asimina ugradi`))
+      reject(new Error(`${clientHost}:${port} baglantisi zaman asimina ugradi`))
     }, 2000)
     socket.once('connect', () => {
       clearTimeout(timeout)
@@ -337,10 +340,10 @@ function connectLink(link, runState) {
       clearTimeout(timeout)
       reject(err)
     })
-    server.listen(port, host)
+    server.listen(port, '0.0.0.0')
     const timeout = setTimeout(() => {
       server.close()
-      reject(new Error(`SERVER baglantisi beklenirken zaman asimi: ${host}:${port}`))
+      reject(new Error(`SERVER baglantisi beklenirken zaman asimi: 0.0.0.0:${port}`))
     }, 5000)
   })
 
