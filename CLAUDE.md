@@ -25,6 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. **`frontend/`** — React + TypeScript SPA (Vite) with a React Flow canvas for visual interface definition, plus the Test Tool runner page
 4. **`test-agent/`** — Node.js yerel WebSocket servisi (`ws://127.0.0.1:8787`); test senaryolarını TCP üzerinden koşturur, backend'den bağımsızdır
 5. **`example/`** — üretilmiş kodu `idl-comm` ile linkleyen örnek C++ uygulaması (`controller_app`) + örnek test senaryosu
+6. **`demo/autonomous-robot/`** — API üzerinden örnek proje kuran `seed.py` (senaryo dosyasını DB'deki gerçek mesaj ID'leriyle üretir) + Test Tool için sahte Robot (`mock_robot.py`); ayrıntılar klasördeki README'de
 
 ## Commands
 

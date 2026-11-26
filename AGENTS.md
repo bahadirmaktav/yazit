@@ -8,6 +8,7 @@ Yazit (formerly IDL Studio): define component-to-component messaging interfaces 
 - `test-agent/`: local Node.js WebSocket runtime (`ws://127.0.0.1:8787`) used by the Test Tool page; keeps test execution off the backend.
 - `comm-lib/`: standalone C++17 static library `idl-comm` (TCP channels behind `IChannel`).
 - `example/`: generated code + `controller_app` linking `idl-comm`; the Robot side is simulated by the Test Tool (`example/test-scenarios/controller-motion.idltest.json`).
+- `demo/autonomous-robot/`: `seed.py` builds a sample project through the API and writes Test Tool scenarios with the real DB message IDs; `mock_robot.py` is a fake Robot TCP server to run them against. See its README.
 
 ## Commands you're likely to guess wrong
 - On Windows use `py`, not `python`.
