@@ -1,38 +1,54 @@
 # AGENTS.md
 
-## Repo shape (don’t mix concerns)
-- `backend/`: FastAPI + SQLAlchemy + SQLite (`idl.db`) + Jinja2 codegen.
-- `frontend/`: React 18 + Vite + TypeScript SPA; API calls go through `/api` proxy.
-- `test-agent/`: local Node.js WebSocket runtime (`ws://127.0.0.1:8787`) used by Test Tool UI; keeps test execution off backend.
-- `comm-lib/`: standalone C++17 static library `idl-comm` (TCP channels behind `IChannel`).
-- `example/`: generated-style C++ sample that links `idl-comm` and builds `robot_app` + `controller_app`.
+Yazit (formerly IDL Studio): define component-to-component messaging interfaces in a web UI, generate C++17 code per component, and verify components with a local test tool. `CLAUDE.md` holds the full architecture notes; this file is the short version.
 
-## Commands you’re likely to guess wrong
-- Backend dev server (from `backend/`): `python -m uvicorn app.main:app --reload`.
-- Create backend user (from `backend/`): `python scripts/create_user.py <username> <password>`.
+## Repo shape (don't mix concerns)
+- `backend/`: FastAPI + SQLAlchemy + SQLite (`idl.db`) + Jinja2 codegen (`app/codegen/generator.py`).
+- `frontend/`: React 18 + Vite + TypeScript SPA; API calls go through the `/api` proxy.
+- `test-agent/`: local Node.js WebSocket runtime (`ws://127.0.0.1:8787`) used by the Test Tool page; keeps test execution off the backend.
+- `comm-lib/`: standalone C++17 static library `idl-comm` (TCP channels behind `IChannel`).
+- `example/`: generated code + `controller_app` linking `idl-comm`; the Robot side is simulated by the Test Tool (`example/test-scenarios/controller-motion.idltest.json`).
+
+## Commands you're likely to guess wrong
+- On Windows use `py`, not `python`.
+- Backend dev server (from `backend/`): `py -m uvicorn app.main:app --reload`.
+- Create backend user (from `backend/`): `py -m scripts.create_user <username> <password>`. Running `py scripts/create_user.py` fails with `ModuleNotFoundError: No module named 'app'`.
 - Frontend (from `frontend/`): `npm install`, then `npm run dev` or `npm run build`.
 - Test agent (from `test-agent/`): `npm install`, then `npm start`.
 - Build comm-lib (repo root): `cmake -B build comm-lib/ && cmake --build build/`.
+- Build example on Windows: use PowerShell + Ninja (`cmake -G Ninja ..` inside `example/build`); Bash/MSYS2 has PATH issues. Only `controller_app` is built.
 
 ## Critical behavior and gotchas
-- Backend DB schema is created via `Base.metadata.create_all()` at startup (`backend/app/main.py`); no migration tool is configured. Schema changes usually require deleting `backend/idl.db`.
-- Frontend Vite proxy strips `/api` prefix and forwards to `http://localhost:8000` (`frontend/vite.config.ts`); keep frontend client base URL as `/api`.
-- JWT secret comes from `IDL_SECRET_KEY` with an insecure fallback default in code (`backend/app/auth/jwt.py`); avoid relying on default outside local dev.
-- Passwords are SHA-256 pre-hashed before bcrypt to stay under bcrypt length limits (`backend/app/auth/jwt.py`); do not “simplify” this unless you migrate stored hashes.
+- DB schema is created via `Base.metadata.create_all()` at startup; no migration tool. It never adds/drops columns on existing tables: delete `backend/idl.db` (loses all data) or add the columns with `ALTER TABLE`.
+- Generated message type IDs are the DB `message.id` values. Recreating the DB changes them and invalidates previously generated code and exported scenario files.
+- Frontend Vite proxy strips the `/api` prefix and forwards to `http://localhost:8000` (`frontend/vite.config.ts`); keep the client base URL as `/api`.
+- Updates use `PATCH`; collection routes have a trailing slash (`POST /projects/`).
+- JWT secret comes from `IDL_SECRET_KEY` with an insecure fallback default (`backend/app/auth/jwt.py`); local dev only.
+- Passwords are SHA-256 pre-hashed before bcrypt to stay under bcrypt's length limit; do not "simplify" this unless you migrate stored hashes.
 
-## Verification focus (no full test suite exists)
-- Frontend: run `npm run build` to catch TS + bundling issues.
-- Backend: start server and hit `/health`; for auth-protected routes, validate with a created user.
+## Test Tool semantics
+- A scenario belongs to the real component under test; the agent plays the peer.
+- `IN` step: the agent encodes and sends the message to the real component. `OUT` step: the agent waits (7 s) for that `messageId` from the real component and compares decoded params with expected values.
+- One TCP link per run. The agent takes the opposite role of the one configured for the component, and falls back automatically (client refused -> server, port in use -> client).
+- Scenarios, link settings and active components live only in UI state; persist them via per-component `.idltest.json` export/import.
+- Known limitation: enum names are resolved to numbers only for top-level `OUT` params; use numeric enum values in `IN` steps and inside structs.
+
+## Verification focus (no test suite exists)
+- Frontend: `npm run build` catches TS + bundling issues.
+- Backend: start the server and hit `GET /health`; for protected routes, log in with a created user.
+- Codegen: verify through `GET /projects/{id}/components/{id}/generate` (ZIP) and `/preview` (JSON).
 - Test Tool smoke flow:
-  1. Start backend (`backend/`) and frontend (`frontend/`).
-  2. Start local agent (`test-agent/`) and keep it running.
-  3. Open project editor -> `Test Araci` tab.
-  4. Set component modes so at least one interface is `REAL <-> SIMULATOR`; fill host/port/role for both sides.
-  5. Connect agent from UI (`ws://127.0.0.1:8787`), then use `Run Baslat` / `Run Durdur` and verify event log (`agent.health`, `run.started`, `run.stopped`, heartbeat).
-- C++: build `comm-lib/` (and `example/` if your change affects generated/service-layer integration).
+  1. Start backend, frontend and test-agent.
+  2. Open a project -> Test Tool tab -> open the runner page (`/projects/:id/test-tool`).
+  3. Mark the component under test as active; fill host/port/role for its peer link.
+  4. Connect to the agent (`ws://127.0.0.1:8787`), import or build a scenario, run it and check the event log (`run.started`, `run.step.result`, `run.finished`).
+- C++: build `comm-lib/`, and `example/` if the change affects generated code or the service layer.
 
 ## Integration facts that affect edits
-- `backend/app/routers/codegen.py` exposes component-scoped `/generate` (ZIP download) and `/preview`; codegen changes should be verified through these routes.
-- `comm-lib/include/idl/IChannel.hpp`: handlers/reconnect interval are intended to be set before `open()`; keep generated/example usage aligned.
-- `frontend/src/api/client.ts` enforces 401 handling by clearing token + redirecting to `/login`; keep auth flow compatible with this behavior.
-- `frontend/src/components/panels/TestToolPanel.tsx` currently derives test cards from `REAL/SIMULATOR` component pairing; runtime host/port/role live in UI config (not backend schema yet).
+- `comm-lib/include/idl/IChannel.hpp`: handlers and reconnect interval must be set before `open()`; `close()` must not be called in `Idle`. Keep generated/example usage aligned.
+- `frontend/src/api/client.ts` clears the token and redirects to `/login` on 401; keep the auth flow compatible.
+- The test agent re-implements wire framing and serialization in JS (`test-agent/src/index.js`); keep it in sync with `generator.py` and `Serializer.hpp` when the wire format changes.
+
+## Conventions
+- Commits: Conventional Commits, in English, no `Co-Authored-By` trailer.
+- Design notes and temporary plans go in `.plans/` (gitignored).

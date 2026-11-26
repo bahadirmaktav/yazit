@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Vision & Scope
 
-**IDL Studio** — kullanıcıların bileşenler arası haberleşme arayüzlerini web UI üzerinden tanımladığı, buradan C++17 kodu ürettiği bir araç.
+**Yazit** (eski adıyla IDL Studio) — kullanıcıların bileşenler arası haberleşme arayüzlerini web UI üzerinden tanımladığı, buradan C++17 kodu ürettiği ve üretilen bileşenleri test aracıyla doğruladığı bir araç.
 
 **Temel fikir:** Kullanıcı web arayüzünde "Component A, Component B'ye şu mesajları gönderir" şeklinde arayüzleri tanımlar. Sistem her bileşen için:
 - Mesaj gönderme metodlarını içeren somut C++ sınıfı (`{CompA}_{CompB}_{Service}`)
@@ -15,30 +15,43 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Yalnızca TCP; port/server-client rolü kullanıcının kod seviyesinde kararı (IDL modelde yok)
 - Binary serialization, big-endian, C++17
 - Kod üretimi bileşen bazlı (her bileşen için ayrı ZIP)
-- Mesaj parametreleri: primitifler inline fonksiyon argümanı, user-defined tipler const ref
-- Kullanıcı tanımlı tipler (struct, enum) proje genelinde `Types.hpp`'de üretilir
+- Mesaj parametreleri: primitifler inline fonksiyon argümanı, user-defined tipler const ref; parametreler `list` (`std::vector`) veya sabit boyutlu `array` (`std::array`) olabilir
+- Kullanıcı tanımlı tipler (struct, enum, bitfield) proje genelinde `Types.hpp`'de üretilir
 
-**Üç bağımsız parça:**
+**Parçalar:**
 
 1. **`comm-lib/`** — C++17 static library (`idl-comm`) — `IChannel` soyutlaması üzerinden TCP transport
 2. **`backend/`** — FastAPI (Python) REST API + SQLite database + Jinja2-based C++ code generator
-3. **`frontend/`** — React + TypeScript SPA (Vite) with a React Flow canvas for visual interface definition
+3. **`frontend/`** — React + TypeScript SPA (Vite) with a React Flow canvas for visual interface definition, plus the Test Tool runner page
+4. **`test-agent/`** — Node.js yerel WebSocket servisi (`ws://127.0.0.1:8787`); test senaryolarını TCP üzerinden koşturur, backend'den bağımsızdır
+5. **`example/`** — üretilmiş kodu `idl-comm` ile linkleyen örnek C++ uygulaması (`controller_app`) + örnek test senaryosu
 
 ## Commands
+
+Windows'ta Python için `py` kullan (`python` değil).
 
 ### Backend
 ```bash
 cd backend
-py -m uvicorn app.main:app --reload      # dev server on :8000
-py scripts/create_user.py <username> <password>  # add a user (run from backend/)
+py -m pip install -r requirements.txt
+py -m uvicorn app.main:app --reload               # dev server on :8000 (GET /health)
+py -m scripts.create_user <username> <password>   # add a user
 ```
+`create_user`'ı `py scripts/create_user.py` şeklinde çalıştırma — `app` paketi import edilemez (`ModuleNotFoundError`). `-m` ile çalıştırınca `backend/` sys.path'e girer.
 
 ### Frontend
 ```bash
 cd frontend
 npm install
 npm run dev      # dev server on :5173 (proxies /api → :8000)
-npm run build    # tsc + vite build
+npm run build    # tsc + vite build — otomatik test yok, TS hatalarını bununla yakala
+```
+
+### Test agent
+```bash
+cd test-agent
+npm install
+npm start        # ws://127.0.0.1:8787  (TEST_AGENT_HOST / TEST_AGENT_PORT ile değiştirilebilir)
 ```
 
 ### comm-lib (CMake)
@@ -57,48 +70,58 @@ Set-Location "build"
 cmake -G "Ninja" ..
 cmake --build . --target all
 ```
+Yalnızca `controller_app` üretilir (TCP server). Karşı taraf (Robot) gerçek bir uygulama değil, Test Tool ile simüle edilir: `example/test-scenarios/controller-motion.idltest.json` senaryosu Test Tool'dan import edilip koşturulur.
 
-Çalıştırma (iki ayrı terminal):
-```
-.\robot_app.exe       # Terminal 1 — önce başlat (TCP server)
-.\controller_app.exe  # Terminal 2 — sonra çalıştır (TCP client)
-```
+`example/generated/` içeriği `example/scripts/setup_example.py` ile yeniden üretilir (`requests` gerekir; backend çalışıyor olmalı). Script `RobotControl` projesini DB'de silip baştan kurar.
 
 ## Architecture
 
 ### Data Model (backend)
 ```
+Project → Component
 Project → Interface (component_a ↔ component_b)
                └── Service (name only)
                      └── Message (direction: A_TO_B | B_TO_A)
-                           └── Parameter (name, type_name, order)
-Project → Component
-Project → CustomType (STRUCT | ENUM) → TypeField
+                           └── Parameter (name, type_name, order, collection_kind?, array_size?)
+Project → CustomType (STRUCT | ENUM | BITFIELD, base_type) → TypeField
+User ↔ Project  (ProjectMembership)
 ```
-`A_TO_B` her zaman component_a gönderir, component_b alır — modelde server/client rolü yok.
+- `A_TO_B` her zaman component_a gönderir, component_b alır — modelde server/client rolü yok.
+- `collection_kind`: `null` (skalar) | `"list"` | `"array"` (`array_size` zorunlu). Hem `Parameter` hem `TypeField` için geçerli.
+- `TypeField`: STRUCT için `type_name` + opsiyonel `default_value` (C++ literal), ENUM için `int_value`, BITFIELD için `bit_width` (1–64).
+- ENUM/BITFIELD'ın wire tipi `base_type` (default `uint8`).
+- Primitif tip adları: `uint8..uint64`, `int8..int64`, `float`, `double`, `bool`, `string`.
+- Kullanıcı yalnızca `ProjectMembership` kaydı olan projeleri görür; diğerleri 404 döner.
 
 ### API Layout
-Tüm route'lar JWT Bearer token gerektirir (`/auth/login` hariç). URL yapısı:
+Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). URL yapısı (koleksiyon route'ları trailing slash'lı, ör. `POST /projects/`):
 ```
 /auth/...
 /projects/{id}/components/{id}
 /projects/{id}/interfaces/{id}/services/{id}/messages/{id}/parameters/{id}
 /projects/{id}/types/{id}/fields/{id}
-/projects/{id}/components/{id}/generate   ← returns ZIP blob
+GET /projects/{id}/components/{id}/generate   ← ZIP blob
+GET /projects/{id}/components/{id}/preview    ← {"files": ...} JSON (UI'daki kod önizleme)
 ```
-`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok; schema değişikliklerinde `backend/idl.db` silinip restart gerekir.
+Güncellemeler `PATCH` ile yapılır.
+
+`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez. Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
 
 ### Auth
-bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
+bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
 
 ### Frontend Structure
-- `src/api/client.ts` — tüm axios çağrıları; 401 → `/login`'e yönlendirme
+- `src/App.tsx` — route'lar: `/login`, `/projects`, `/projects/:projectId`, `/projects/:projectId/test-tool`
+- `src/api/client.ts` — tüm axios çağrıları (base URL `/api`); 401 → token temizlenir, `/login`'e yönlendirilir
 - `src/api/types.ts` — backend schema'larını yansıtan TypeScript interface'leri
-- `src/store/` — Zustand auth store
-- `src/pages/ProjectEditor.tsx` — ana editör: sol panel (interface tanımı + tipler), sağ panel (React Flow canvas + alt liste)
-- `src/components/canvas/` — React Flow custom node (`ComponentNode`) ve edge (`InterfaceEdge`)
-- `src/components/panels/RightPanel.tsx` — seçili interface için servis/mesaj/parametre ağacı
-- `src/components/panels/TypesPanel.tsx` — custom struct/enum yönetimi
+- `src/api/testAgentClient.ts` — test-agent WebSocket istemcisi (`{id, method, params}` komutları, `{event, ts, payload}` event'leri)
+- `src/store/authStore.ts` — Zustand auth store
+- `src/pages/Projects.tsx`, `src/pages/Login.tsx`
+- `src/pages/ProjectEditor.tsx` — ana editör: sol panel (interface tanımı + tipler), sağ panel (React Flow canvas + alt liste), kod önizleme ve Test Tool sekmeleri
+- `src/pages/TestToolRunnerPage.tsx` — test aracı: aktif bileşen seçimi, bağlantı ayarları, senaryo/adım editörü, run kontrolü, event log
+- `src/components/canvas/` — React Flow custom node (`ComponentNode`), edge (`InterfaceEdge`), `CustomMiniMap`
+- `src/components/panels/` — `RightPanel` (servis/mesaj/parametre ağacı), `TypesPanel` (struct/enum/bitfield), `CodePreviewPanel`, `TestToolPanel` (runner sayfasına giriş)
+- `src/components/ui/` — `Modal`, `ContextMenu`
 
 Vite dev proxy: `/api/*` → `http://localhost:8000/*` (prefix'i soyar).
 
@@ -109,7 +132,7 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 | Dosya | Açıklama |
 |---|---|
 | `Serializer.hpp` | `write_be` / `read_be` template helpers (float dahil) |
-| `Types.hpp` | Proje genelinde struct/enum tanımları (custom type varsa) |
+| `Types.hpp` | Proje genelinde struct/enum/bitfield tanımları (custom type varsa) |
 | `{A}_{B}_{Svc}.hpp/.cpp` | Somut servis sınıfı — `send*()` metodları + gelen mesaj dispatch'i |
 | `I{A}_{B}_{Svc}Sender.hpp` | Outgoing mesajlar için pure virtual interface (mock testleri için) |
 | `I{A}_{B}_{Svc}Receiver.hpp` | Incoming mesajlar için pure virtual handler interface |
@@ -118,7 +141,9 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 
 Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
 
-Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` + uint reinterpret; string'ler 4-byte length prefix + raw bytes.
+**Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir.
+
+Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` + uint reinterpret; string ve `list` 4-byte length prefix + içerik; `array` length prefix'siz sabit sayıda eleman; struct alanları tanım sırasıyla; enum/bitfield `base_type` olarak.
 
 ### comm-lib — IChannel Mimarisi
 
@@ -150,14 +175,27 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 ```
 [msg_type : uint16_t (2B BE)] [payload_size : uint32_t (4B BE)] [payload : N bytes]
 ```
-`TcpFraming.hpp` (internal, `src/` altında) — `closeSocket`, `recvExact`, `sendFrame` helper'ları.
+`TcpFraming.hpp` (internal, `src/` altında) — `closeSocket`, `recvExact`, `sendFrame` helper'ları. Test agent aynı framing ve serialization'ı `test-agent/src/index.js` içinde JS ile yeniden uygular — wire formatı değişirse ikisini birlikte güncelle.
 
-## Plans & Design Notes
+### Test Tool (frontend runner + test-agent)
 
-Tasarım kararları ve geçici plan notları için `.plans/` klasörünü kullan (gitignore'da).
+- Senaryolar **test edilen gerçek bileşenin** bakış açısıyla yazılır; agent karşı tarafı simüle eder:
+  - `IN` adımı: agent mesajı gerçek bileşene **enjekte eder** (parametre değerleriyle encode edip gönderir).
+  - `OUT` adımı: agent gerçek bileşenden o `messageId`'li frame'i **bekler** (adım başına 7 sn) ve parametreleri decode edip beklenen değerlerle karşılaştırır. Farklı ID'li frame'ler `run.message.observed` olarak loglanıp atlanır.
+- Run başına tek TCP link vardır (bağlantı ayarı girilmiş peer'lerden biri). Agent, UI'da bileşen için seçilen rolün tersini alır; CLIENT bağlantısı reddedilirse SERVER'a, SERVER portu doluysa CLIENT'a otomatik geçer (`run.link.role_fallback`).
+- Senaryolar, bağlantı ayarları ve aktif bileşen seçimi **yalnızca UI state'inde** tutulur (backend'de yok). Kalıcılık için bileşen bazında `.idltest.json` export/import kullanılır (`schemaVersion: "1.0"`, `kind: "idl-test-scenarios"`).
+- Adım başlığı formatı `Service/PeerComponent/Message`; `messageId` yoksa başlık + yön ile eşleştirilir.
+- Bilinen kısıt: agent enum isimlerini (`RobotMode::Autonomous`) yalnızca üst seviye `OUT` parametrelerinde sayıya çevirir. `IN` adımlarında ve struct içindeki enum alanlarında isim `0` olarak kodlanır/karşılaştırılır — sayısal değer kullan.
+
+Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`.
+
+## Conventions
+
+- Commit'ler **Conventional Commits** formatında ve **İngilizce** (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:` …). Commit mesajlarına `Co-Authored-By` satırı **eklenmez**.
+- Tasarım kararları ve geçici plan notları için `.plans/` klasörünü kullan (gitignore'da).
 
 ## Key Constraints
-- **DB schema changes**: `backend/idl.db` sil, restart — `create_all` tablo oluşturur ama kolon drop/alter yapmaz.
-- **Windows**: Python için `py` kullan (`python` değil).
+- **DB schema changes**: `create_all` kolon eklemez/silmez — `backend/idl.db` sil veya `ALTER TABLE` ile kolon ekle; restart.
+- **Mesaj ID'leri DB'ye bağlı**: DB'yi sıfırlamak üretilmiş kodu ve export edilmiş senaryoları geçersiz kılar.
 - **Tailwind theme**: custom renkler `primary`, `primary-hover`, `surface`, `surface-raised`, `surface-border` — `frontend/tailwind.config.js`'de tanımlı.
-- **IChannel impl'leri**: `open()` çağrılmadan önce handler'lar set edilmeli. `close()` idempotent değil — `Idle` state'deyken çağrılmamalı.
+- **IChannel impl'leri**: `open()` çağrılmadan önce handler'lar ve reconnect interval set edilmeli. `close()` idempotent değil — `Idle` state'deyken çağrılmamalı.
