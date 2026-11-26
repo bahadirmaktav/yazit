@@ -228,7 +228,7 @@ export default function Projects() {
           </header>
 
           {/* Başlık alanı */}
-          <div className="pt-10 pb-24 flex flex-col md:flex-row md:items-end md:justify-between gap-6">
+          <div className="pt-10 pb-12 flex flex-col md:flex-row md:items-end md:justify-between gap-6">
             <div>
               <h1 className="text-[32px] font-semibold tracking-tight">Projeler</h1>
               <p className="mt-2 text-[15px] text-white/65">
@@ -267,12 +267,12 @@ export default function Projects() {
         </div>
       </section>
 
-      {/* İçerik — kartlar bandın üzerine biner */}
-      <main className="relative max-w-6xl mx-auto px-6 -mt-20 pb-24">
+      {/* İçerik */}
+      <main className="relative max-w-6xl mx-auto px-6 pt-8 pb-24">
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-44 rounded-2xl bg-white border border-edge animate-pulse" />
+              <div key={i} className="h-[200px] rounded-2xl bg-white border border-edge animate-pulse" />
             ))}
           </div>
         ) : projects.length === 0 ? (
@@ -291,7 +291,7 @@ export default function Projects() {
           </div>
         ) : (
           <>
-            <div className="mb-4 h-8 flex items-center text-sm text-white/80">
+            <div className="mb-4 h-8 flex items-center text-sm font-medium text-ink-soft">
               {query
                 ? `${filtered.length} / ${projects.length} proje gösteriliyor`
                 : `${projects.length} proje`}
@@ -310,7 +310,7 @@ export default function Projects() {
                     tabIndex={0}
                     onClick={() => navigate(`/projects/${p.id}`)}
                     onKeyDown={(e) => e.key === 'Enter' && navigate(`/projects/${p.id}`)}
-                    className="group relative h-44 flex flex-col rounded-2xl border border-edge bg-white p-5
+                    className="group relative flex flex-col rounded-2xl border border-edge bg-white p-5
                                cursor-pointer transition duration-200
                                shadow-[0_12px_32px_-24px_rgba(30,27,75,0.35)]
                                hover:-translate-y-0.5 hover:border-brand-focus/30
@@ -332,14 +332,15 @@ export default function Projects() {
                       </button>
                     </div>
 
-                    <div className="mt-auto min-w-0">
+                    <div className="mt-4 min-w-0">
                       <h3 className="text-base font-semibold truncate">{p.name}</h3>
-                      <p className="mt-1 text-sm leading-5 text-ink-soft line-clamp-2">
+                      <p className="mt-1 min-h-[40px] text-sm leading-5 text-ink-soft line-clamp-2">
                         {p.description || <span className="text-ink-mute">Açıklama eklenmemiş</span>}
                       </p>
                     </div>
 
-                    <div className="mt-3 pt-3 border-t border-edge flex items-center justify-between text-[13px]">
+                    <div className="h-4 flex-none" />
+                    <div className="mt-auto pt-3 border-t border-edge flex items-center justify-between text-[13px]">
                       <span className="text-ink-mute">Projeyi aç</span>
                       <ArrowRight
                         size={15}
@@ -370,7 +371,7 @@ export default function Projects() {
                 {!query && (
                   <button
                     onClick={openCreate}
-                    className="h-44 rounded-2xl border-2 border-dashed border-edge bg-white/50 text-ink-mute
+                    className="min-h-[200px] rounded-2xl border-2 border-dashed border-edge bg-white/50 text-ink-mute
                                flex flex-col items-center justify-center gap-2 transition
                                hover:border-brand-focus/40 hover:text-brand hover:bg-white"
                   >
