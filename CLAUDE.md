@@ -184,7 +184,7 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 - Senaryolar **test edilen gerçek bileşenin** bakış açısıyla yazılır; agent karşı tarafı simüle eder:
   - `IN` adımı: agent mesajı gerçek bileşene **enjekte eder** (parametre değerleriyle encode edip gönderir).
   - `OUT` adımı: agent gerçek bileşenden o `messageId`'li frame'i **bekler** (adım başına 7 sn) ve parametreleri decode edip beklenen değerlerle karşılaştırır. Farklı ID'li frame'ler `run.message.observed` olarak loglanıp atlanır.
-- Run başına tek TCP link vardır (bağlantı ayarı girilmiş peer'lerden biri). Agent, UI'da bileşen için seçilen rolün tersini alır; CLIENT bağlantısı reddedilirse SERVER'a, SERVER portu doluysa CLIENT'a otomatik geçer (`run.link.role_fallback`).
+- Run başına tek TCP link vardır (bağlantı ayarı girilmiş peer'lerden biri). UI'daki rol **simüle edilen peer'in** (yani agent'ın) rolüdür: SERVER → agent `127.0.0.1:port`'ta dinler (host alanı kilitli), CLIENT → agent girilen host:port'a bağlanır; CLIENT bağlantısı reddedilirse SERVER'a, SERVER portu doluysa CLIENT'a otomatik geçer (`run.link.role_fallback`).
 - Senaryolar, bağlantı ayarları ve aktif bileşen seçimi **yalnızca UI state'inde** tutulur (backend'de yok). Kalıcılık için bileşen bazında `.idltest.json` export/import kullanılır (`schemaVersion: "1.0"`, `kind: "idl-test-scenarios"`).
 - Adım başlığı formatı `Service/PeerComponent/Message`; `messageId` yoksa başlık + yön ile eşleştirilir.
 - Bilinen kısıt: agent enum isimlerini (`RobotMode::Autonomous`) yalnızca üst seviye `OUT` parametrelerinde sayıya çevirir. `IN` adımlarında ve struct içindeki enum alanlarında isim `0` olarak kodlanır/karşılaştırılır — sayısal değer kullan.

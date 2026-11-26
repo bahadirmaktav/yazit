@@ -15,6 +15,12 @@ import {
 } from '../components/ui/styles'
 
 type RuntimeRole = 'SERVER' | 'CLIENT'
+
+// Rol, simüle edilen karşı bileşenin (test ajanının) rolüdür. SERVER ise ajan bu
+// makinede dinler; host yalnızca CLIENT rolünde (gerçek bileşenin adresi) anlamlıdır.
+const LOCAL_HOST = '127.0.0.1'
+const effectiveHost = (cfg: { role: RuntimeRole; host: string }) =>
+  cfg.role === 'SERVER' ? LOCAL_HOST : cfg.host.trim() || LOCAL_HOST
 type StepDirection = 'OUT' | 'IN'
 
 type LinkConfig = {
@@ -431,7 +437,7 @@ export default function TestToolRunnerPage() {
     setLinkConnections((prev) => ({ ...prev, [key]: 'checking' }))
     try {
       const result = await agentClient.command<{ connected: boolean; reason?: string }>('link.check', {
-        host: cfg.host || '127.0.0.1',
+        host: effectiveHost(cfg),
         port: Number(cfg.port),
         role: cfg.role,
       })
@@ -440,7 +446,7 @@ export default function TestToolRunnerPage() {
         pushAgentLog('ui.link.check.failed', {
           primaryId,
           peerId,
-          host: cfg.host || '127.0.0.1',
+          host: effectiveHost(cfg),
           port: cfg.port,
           role: cfg.role,
           reason: result.reason ?? 'Baglanti dogrulanamadi',
@@ -448,13 +454,13 @@ export default function TestToolRunnerPage() {
         return
       }
       setLinkConnections((prev) => ({ ...prev, [key]: 'connected' }))
-      pushAgentLog('ui.link.check.ok', { primaryId, peerId, host: cfg.host || '127.0.0.1', port: cfg.port, role: cfg.role })
+      pushAgentLog('ui.link.check.ok', { primaryId, peerId, host: effectiveHost(cfg), port: cfg.port, role: cfg.role })
     } catch (err) {
       setLinkConnections((prev) => ({ ...prev, [key]: 'disconnected' }))
       pushAgentLog('ui.link.check.failed', {
         primaryId,
         peerId,
-        host: cfg.host || '127.0.0.1',
+        host: effectiveHost(cfg),
         port: cfg.port,
         role: cfg.role,
         reason: err instanceof Error ? err.message : 'Baglanti dogrulanamadi',
@@ -659,8 +665,8 @@ export default function TestToolRunnerPage() {
             if (!preferred || !preferred.cfg) return null
             return {
               peerName: preferred.peer.name,
-              role: preferred.cfg.role === 'SERVER' ? 'CLIENT' : 'SERVER',
-              host: preferred.cfg.host || '127.0.0.1',
+              role: preferred.cfg.role,
+              host: effectiveHost(preferred.cfg),
               port: Number(preferred.cfg.port),
             }
           })(),
@@ -1108,7 +1114,7 @@ export default function TestToolRunnerPage() {
                                   <>
                                     <div className="grid grid-cols-[112px_1fr_96px] gap-2">
                                       <label className="block">
-                                        <span className={miniLabel}>Rol</span>
+                                        <span className={miniLabel} title={`${peer.name} simülatörünün rolü`}>Rol</span>
                                         <select
                                           value={cfg.role}
                                           disabled={disabled}
@@ -1122,8 +1128,9 @@ export default function TestToolRunnerPage() {
                                       <label className="block">
                                         <span className={miniLabel}>Host</span>
                                         <input
-                                          value={cfg.host}
-                                          disabled={disabled}
+                                          value={cfg.role === 'SERVER' ? LOCAL_HOST : cfg.host}
+                                          disabled={disabled || cfg.role === 'SERVER'}
+                                          title={cfg.role === 'SERVER' ? `${peer.name} simülatörü bu makinede dinler` : `Gerçek bileşenin adresi`}
                                           onChange={(e) => updateConfig(component.id, peer.id, { host: e.target.value })}
                                           className={`${smallInput} font-mono`}
                                           placeholder="127.0.0.1"

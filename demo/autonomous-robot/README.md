@@ -50,7 +50,7 @@ cd test-agent && npm start                      # ws://127.0.0.1:8787
 In the UI:
 
 1. Open the project, then **Test Tool**, and mark **Robot** as active.
-2. For the Robot ↔ GroundStation link, set host `127.0.0.1`, port `9000` and role `SERVER` for Robot.
+2. In Robot's connection settings, set the GroundStation link to role `CLIENT` (the simulated GroundStation connects to the Robot server), host `127.0.0.1`, port `9000`.
 3. Connect to the agent, then import `robot-scenarios.idltest.json` on the Robot card.
 4. Run the scenarios.
 
