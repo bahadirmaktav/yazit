@@ -1071,7 +1071,7 @@ export default function TestToolRunnerPage() {
                       {peers.length === 0 ? (
                         <p className="text-xs text-ink-mute">Bu bileşenin arayüz kurduğu başka bileşen yok.</p>
                       ) : (
-                        <div className="grid grid-cols-2 gap-2 items-start">
+                        <div className="space-y-2">
                           {peers.map((peer) => {
                             const key = keyFor(component.id, peer.id)
                             const cfg = configs[key] ?? { role: 'SERVER' as RuntimeRole, host: '127.0.0.1', port: '' }
@@ -1101,7 +1101,7 @@ export default function TestToolRunnerPage() {
                                     {disabled && <Lock size={11} className="text-ink-mute flex-shrink-0" />}
                                   </button>
                                   {disabled ? (
-                                    <span className="text-[11px] text-ink-mute whitespace-nowrap flex-shrink-0">Doğrudan bağlı</span>
+                                    <span className="text-[11px] text-ink-mute whitespace-nowrap flex-shrink-0">Aktif bileşen — doğrudan bağlı</span>
                                   ) : (
                                     <button
                                       onClick={() => void togglePeerConnection(component.id, peer.id, disabled)}
@@ -1114,7 +1114,7 @@ export default function TestToolRunnerPage() {
 
                                 {expanded && (
                                   <>
-                                    <div className="grid grid-cols-2 gap-2">
+                                    <div className={`grid gap-2 ${cfg.role === 'CLIENT' ? 'grid-cols-[112px_1fr_96px]' : 'grid-cols-[112px_96px]'}`}>
                                       <label className="block">
                                         <span className={miniLabel} title={`${peer.name} simülatörünün rolü`}>Rol</span>
                                         <select
@@ -1127,18 +1127,8 @@ export default function TestToolRunnerPage() {
                                           <option value="CLIENT">CLIENT</option>
                                         </select>
                                       </label>
-                                      <label className="block">
-                                        <span className={miniLabel}>Port</span>
-                                        <input
-                                          value={cfg.port}
-                                          disabled={disabled}
-                                          onChange={(e) => updateConfig(component.id, peer.id, { port: e.target.value.replace(/[^0-9]/g, '') })}
-                                          className={`${smallInput} font-mono`}
-                                          placeholder="9100"
-                                        />
-                                      </label>
                                       {cfg.role === 'CLIENT' && (
-                                        <label className="block col-span-2">
+                                        <label className="block">
                                           <span className={miniLabel}>Host</span>
                                           <input
                                             value={cfg.host}
@@ -1150,6 +1140,16 @@ export default function TestToolRunnerPage() {
                                           />
                                         </label>
                                       )}
+                                      <label className="block">
+                                        <span className={miniLabel}>Port</span>
+                                        <input
+                                          value={cfg.port}
+                                          disabled={disabled}
+                                          onChange={(e) => updateConfig(component.id, peer.id, { port: e.target.value.replace(/[^0-9]/g, '') })}
+                                          className={`${smallInput} font-mono`}
+                                          placeholder="9100"
+                                        />
+                                      </label>
                                     </div>
                                   </>
                                 )}
