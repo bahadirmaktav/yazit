@@ -6,9 +6,9 @@ import { useAuthStore } from '../store/authStore'
 import Logo from '../components/ui/Logo'
 
 const inputClass =
-  'w-full h-11 bg-[#f5f6f8] border border-[#e3e5ea] rounded-lg px-3.5 text-[15px] text-[#0f1115] ' +
-  'placeholder-[#9aa0ab] focus:outline-none focus:bg-white focus:border-[#4f46e5] ' +
-  'focus:ring-4 focus:ring-[#4f46e5]/15 transition'
+  'w-full h-11 bg-canvas border border-edge rounded-lg px-3.5 text-[15px] text-ink ' +
+  'placeholder-[#9aa0ab] focus:outline-none focus:bg-white focus:border-brand-focus ' +
+  'focus:ring-4 focus:ring-brand-focus/15 transition'
 
 /* ------------------------------------------------------------------ */
 /* Sol panel görseli: Tanımla → Üret → Test et                          */
@@ -21,7 +21,7 @@ const card =
 function StepLabel({ n, title }: { n: number; title: string }) {
   return (
     <div className="flex items-center gap-2 mb-3">
-      <span className="w-5 h-5 rounded-full bg-[#5fd4b8] text-[#05241d] text-[11px] font-bold flex items-center justify-center">
+      <span className="w-5 h-5 rounded-full bg-mint text-mint-ink text-[11px] font-bold flex items-center justify-center">
         {n}
       </span>
       <span className="text-[13px] font-semibold text-white">{title}</span>
@@ -39,7 +39,7 @@ function DefineCard() {
           Controller
         </span>
         <div className="flex-1 mx-2 space-y-1.5">
-          <div className="flex items-center text-[#5fd4b8]">
+          <div className="flex items-center text-mint">
             <span className="flex-1 h-px bg-current" />
             <span className="text-[10px] leading-none">▶</span>
           </div>
@@ -53,7 +53,7 @@ function DefineCard() {
         </span>
       </div>
       <div className="mt-3 flex gap-1.5 font-mono text-[10px]">
-        <span className="px-1.5 py-0.5 rounded bg-[#5fd4b8]/15 text-[#8be6d0]">setVelocity</span>
+        <span className="px-1.5 py-0.5 rounded bg-mint/15 text-[#8be6d0]">setVelocity</span>
         <span className="px-1.5 py-0.5 rounded bg-[#b4b9ff]/15 text-[#c9ccff]">odometry</span>
       </div>
     </div>
@@ -64,7 +64,7 @@ function DefineCard() {
 function GenerateCard() {
   const lines = [
     ['w-10 bg-[#b4b9ff]/70', 'w-24 bg-white/30'],
-    ['w-4 bg-transparent', 'w-16 bg-[#5fd4b8]/70', 'w-12 bg-white/25'],
+    ['w-4 bg-transparent', 'w-16 bg-mint/70', 'w-12 bg-white/25'],
     ['w-4 bg-transparent', 'w-20 bg-white/25', 'w-8 bg-[#f3c78c]/70'],
     ['w-6 bg-white/30'],
   ]
@@ -107,7 +107,7 @@ function TestCard() {
           <div key={msg} className="flex items-center gap-2 text-[11px]">
             <span className="w-8 font-mono text-[10px] text-white/50">{dir}</span>
             <span className="flex-1 font-mono text-white/85">{msg}</span>
-            <span className="w-4 h-4 rounded-full bg-[#5fd4b8] text-[#05241d] flex items-center justify-center">
+            <span className="w-4 h-4 rounded-full bg-mint text-mint-ink flex items-center justify-center">
               <Check size={10} strokeWidth={3} />
             </span>
           </div>
@@ -115,7 +115,7 @@ function TestCard() {
       </div>
       <div className="mt-3 flex items-center gap-2">
         <span className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
-          <span className="block h-full w-full rounded-full bg-[#5fd4b8]" />
+          <span className="block h-full w-full rounded-full bg-mint" />
         </span>
         <span className="text-[10px] text-white/60">2/2 başarılı</span>
       </div>
@@ -180,7 +180,7 @@ export default function Login() {
                    bg-[linear-gradient(150deg,#1e1b4b_0%,#2e2a78_55%,#22406e_100%)]"
       >
         <div aria-hidden className="pointer-events-none absolute inset-0">
-          <div className="absolute -top-24 -right-24 w-[420px] h-[420px] rounded-full bg-[#5fd4b8]/20 blur-[110px]" />
+          <div className="absolute -top-24 -right-24 w-[420px] h-[420px] rounded-full bg-mint/20 blur-[110px]" />
           <div className="absolute -bottom-32 -left-20 w-[420px] h-[420px] rounded-full bg-[#8b5cf6]/25 blur-[120px]" />
           <div
             className="absolute inset-0 opacity-50"
@@ -214,7 +214,7 @@ export default function Login() {
       </aside>
 
       {/* Sağ: beyaz giriş alanı */}
-      <main className="flex flex-col px-6 sm:px-12 py-10 text-[#0f1115]">
+      <main className="flex flex-col px-6 sm:px-12 py-10 text-ink">
         <div className="lg:hidden">
           <Logo size="md" onLight />
         </div>
@@ -222,7 +222,7 @@ export default function Login() {
         <div className="flex-1 flex items-center justify-center">
           <div className="w-full max-w-[380px]">
             <h1 className="text-[28px] font-semibold tracking-tight">Giriş yap</h1>
-            <p className="mt-2 text-[15px] text-[#5b616e]">Çalışma alanına devam etmek için bilgilerini gir.</p>
+            <p className="mt-2 text-[15px] text-ink-soft">Çalışma alanına devam etmek için bilgilerini gir.</p>
 
             <form onSubmit={handleSubmit} className="mt-9 space-y-5">
               <div className="space-y-2">
@@ -261,7 +261,7 @@ export default function Login() {
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     title={showPassword ? 'Parolayı gizle' : 'Parolayı göster'}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-[#8a909c] hover:text-[#0f1115] transition-colors"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-ink-mute hover:text-ink transition-colors"
                   >
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
@@ -278,7 +278,7 @@ export default function Login() {
                 type="submit"
                 disabled={loading}
                 className="group w-full h-11 flex items-center justify-center gap-2 rounded-lg
-                           bg-[#2e2a78] hover:bg-[#3a35a0] text-white text-[15px] font-semibold
+                           bg-brand hover:bg-brand-hover text-white text-[15px] font-semibold
                            shadow-[0_10px_24px_-12px_rgba(46,42,120,0.8)] disabled:opacity-60 transition"
               >
                 {loading ? (

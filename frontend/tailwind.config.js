@@ -17,23 +17,23 @@ export default {
           raised: '#2a2a3e',
           border: '#3a3a5c',
         },
-        // YAZIT teması — göz yormayan grafit zemin + yumuşak nane vurgu
-        night: {
-          DEFAULT: '#0d1015', // sayfa zemini (saf siyah değil)
-          panel: '#13171e',   // kartlar
-          raised: '#1a1f28',  // menü, modal, input
-          edge: '#232934',    // ince kenarlar
-          strong: '#323a47',  // vurgulu kenar / hover
+        // YAZIT teması (Login + Projects)
+        canvas: '#f5f6f8',    // sayfa zemini / input zemini (saf beyaz değil)
+        edge: '#e3e5ea',      // ince kenarlar
+        ink: {
+          DEFAULT: '#0f1115', // ana metin
+          soft: '#5b616e',    // ikincil metin
+          mute: '#8a909c',    // ipucu / placeholder
         },
-        fg: {
-          DEFAULT: '#e4e7ec', // ana metin (saf beyaz değil)
-          soft: '#a0a8b5',    // ikincil metin
-          mute: '#697282',    // ipucu / placeholder
+        brand: {
+          DEFAULT: '#2e2a78', // çivit — butonlar, vurgu
+          hover: '#3a35a0',
+          deep: '#1e1b4b',    // gradyan başlangıcı
+          focus: '#4f46e5',   // focus ring / kenar
         },
-        accent: {
-          DEFAULT: '#5fd4b8',
-          hover: '#7de0c8',
-          ink: '#05241d',     // vurgu zemin üzerindeki metin
+        mint: {
+          DEFAULT: '#5fd4b8', // ikincil vurgu (koyu zemin üzerinde)
+          ink: '#05241d',     // mint zemin üzerindeki metin
         },
       },
     },

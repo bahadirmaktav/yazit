@@ -199,5 +199,5 @@ Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run
 ## Key Constraints
 - **DB schema changes**: `create_all` kolon eklemez/silmez — `backend/idl.db` sil veya `ALTER TABLE` ile kolon ekle; restart.
 - **Mesaj ID'leri DB'ye bağlı**: DB'yi sıfırlamak üretilmiş kodu ve export edilmiş senaryoları geçersiz kılar.
-- **Tailwind theme** (`frontend/tailwind.config.js`): yeni YAZIT sayfaları (Login, Projects) `night` / `fg` / `accent` token'larını ve `Modal tone="night"` kullanır; editör henüz eski `primary` / `surface*` token'larında. Font: Geist + Geist Mono.
+- **Tailwind theme** (`frontend/tailwind.config.js`): yeni YAZIT sayfaları (Login, Projects) `canvas` / `edge` / `ink*` / `brand*` (çivit) / `mint` token'larını ve `Modal tone="light"` kullanır; renkli bantlar `#1e1b4b → #2e2a78 → #22406e` gradyanı. Editör henüz eski `primary` / `surface*` token'larında. Font: Geist + Geist Mono.
 - **IChannel impl'leri**: `open()` çağrılmadan önce handler'lar ve reconnect interval set edilmeli. `close()` idempotent değil — `Idle` state'deyken çağrılmamalı.

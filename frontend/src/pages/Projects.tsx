@@ -8,24 +8,29 @@ import Modal from '../components/ui/Modal'
 import Logo from '../components/ui/Logo'
 
 const inputClass =
-  'w-full bg-night border border-night-edge rounded-lg px-3.5 py-2.5 text-sm text-fg ' +
-  'placeholder-fg-mute focus:outline-none focus:border-accent/60 focus:ring-4 focus:ring-accent/10 transition'
+  'w-full bg-canvas border border-edge rounded-lg px-3.5 py-2.5 text-[15px] text-ink ' +
+  'placeholder-ink-mute focus:outline-none focus:bg-white focus:border-brand-focus ' +
+  'focus:ring-4 focus:ring-brand-focus/15 transition'
 
 const primaryBtn =
   'inline-flex items-center justify-center gap-1.5 h-10 rounded-lg px-4 text-sm font-semibold ' +
-  'bg-accent hover:bg-accent-hover text-accent-ink transition disabled:opacity-40'
+  'bg-brand hover:bg-brand-hover text-white shadow-[0_10px_24px_-12px_rgba(46,42,120,0.8)] ' +
+  'transition disabled:opacity-40 disabled:shadow-none'
 
 const ghostBtn =
-  'inline-flex items-center h-10 px-4 text-sm text-fg-soft hover:text-fg hover:bg-white/5 rounded-lg transition-colors'
+  'inline-flex items-center h-10 px-4 text-sm font-medium text-ink-soft hover:text-ink hover:bg-canvas rounded-lg transition-colors'
 
-/** Proje monogramı için id'ye bağlı sakin renk tonları */
+const menuItem =
+  'w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors'
+
+/** Proje monogramı için id'ye bağlı açık renk tonları */
 const TINTS = [
-  'bg-[#5fd4b8]/10 text-[#7de0c8] ring-[#5fd4b8]/20',
-  'bg-[#7c8cff]/10 text-[#a3aeff] ring-[#7c8cff]/20',
-  'bg-[#f0b86e]/10 text-[#f3c78c] ring-[#f0b86e]/20',
-  'bg-[#e88aa8]/10 text-[#efa6bd] ring-[#e88aa8]/20',
-  'bg-[#6cb6f0]/10 text-[#94caf4] ring-[#6cb6f0]/20',
-  'bg-[#b59cf0]/10 text-[#c9b6f5] ring-[#b59cf0]/20',
+  'bg-indigo-50 text-indigo-700 ring-indigo-100',
+  'bg-emerald-50 text-emerald-700 ring-emerald-100',
+  'bg-sky-50 text-sky-700 ring-sky-100',
+  'bg-amber-50 text-amber-700 ring-amber-100',
+  'bg-rose-50 text-rose-700 ring-rose-100',
+  'bg-violet-50 text-violet-700 ring-violet-100',
 ]
 const tint = (id: number) => TINTS[id % TINTS.length]
 
@@ -138,7 +143,7 @@ export default function Projects() {
   const projectForm = (onSubmit: () => void, submitLabel: string, onCancel: () => void) => (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); onSubmit() }}>
       <div className="space-y-2">
-        <label className="block text-[13px] font-medium text-fg-soft">Proje adı</label>
+        <label className="block text-sm font-medium text-[#2a2e37]">Proje adı</label>
         <input
           autoFocus
           value={formName}
@@ -148,8 +153,8 @@ export default function Projects() {
         />
       </div>
       <div className="space-y-2">
-        <label className="block text-[13px] font-medium text-fg-soft">
-          Açıklama <span className="text-fg-mute font-normal">(isteğe bağlı)</span>
+        <label className="block text-sm font-medium text-[#2a2e37]">
+          Açıklama <span className="text-ink-mute font-normal">(isteğe bağlı)</span>
         </label>
         <textarea
           rows={3}
@@ -167,218 +172,238 @@ export default function Projects() {
   )
 
   return (
-    <div className="relative min-h-screen bg-night text-fg">
-      {/* Üstte çok hafif vurgu parıltısı */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[420px]
-                   bg-[radial-gradient(50%_80%_at_50%_0%,rgba(95,212,184,0.07),transparent)]"
-      />
+    <div className="min-h-screen bg-canvas text-ink">
+      {/* Üst bant — giriş ekranındaki sol panelle aynı renk dili */}
+      <section
+        className="relative overflow-hidden text-white
+                   bg-[linear-gradient(150deg,#1e1b4b_0%,#2e2a78_55%,#22406e_100%)]"
+      >
+        <div aria-hidden className="pointer-events-none absolute inset-0">
+          <div className="absolute -top-32 right-[10%] w-[420px] h-[420px] rounded-full bg-mint/20 blur-[110px]" />
+          <div className="absolute -bottom-40 -left-20 w-[420px] h-[420px] rounded-full bg-[#8b5cf6]/25 blur-[120px]" />
+          <div
+            className="absolute inset-0 opacity-40"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+              maskImage: 'linear-gradient(to bottom, black, transparent)',
+              WebkitMaskImage: 'linear-gradient(to bottom, black, transparent)',
+            }}
+          />
+        </div>
 
-      {/* Üst çubuk */}
-      <header className="sticky top-0 z-20 border-b border-night-edge bg-night/80 backdrop-blur-lg">
-        <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between">
-          <Logo />
-          <div className="relative">
-            <button
-              onClick={(e) => { e.stopPropagation(); setUserMenu((v) => !v); setMenuFor(null) }}
-              className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-full hover:bg-white/5 transition-colors"
-            >
-              <span className="w-7 h-7 rounded-full bg-night-raised ring-1 ring-night-strong text-fg-soft
-                               text-xs font-semibold flex items-center justify-center uppercase">
-                {username.slice(0, 1) || '·'}
-              </span>
-              <span className="hidden sm:inline text-sm text-fg-soft">{username}</span>
-              <ChevronDown size={14} className="text-fg-mute" />
-            </button>
-            {userMenu && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 mt-2 w-48 rounded-xl border border-night-edge bg-night-raised p-1
-                           shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)]"
+        <div className="relative max-w-6xl mx-auto px-6">
+          {/* Üst çubuk */}
+          <header className="h-16 flex items-center justify-between">
+            <Logo size="md" />
+            <div className="relative">
+              <button
+                onClick={(e) => { e.stopPropagation(); setUserMenu((v) => !v); setMenuFor(null) }}
+                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15
+                           border border-white/15 transition-colors"
               >
-                <div className="px-3 py-2 text-xs text-fg-mute">
-                  Oturum: <span className="text-fg-soft">{username}</span>
-                </div>
-                <div className="h-px bg-night-edge my-1" />
-                <button
-                  onClick={handleLogout}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-fg-soft hover:text-fg rounded-lg hover:bg-white/5"
+                <span className="w-7 h-7 rounded-full bg-mint text-mint-ink text-xs font-bold
+                                 flex items-center justify-center uppercase">
+                  {username.slice(0, 1) || '·'}
+                </span>
+                <span className="hidden sm:inline text-sm text-white/90">{username}</span>
+                <ChevronDown size={14} className="text-white/60" />
+              </button>
+              {userMenu && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 mt-2 z-30 w-52 rounded-xl border border-edge bg-white p-1 text-ink
+                             shadow-[0_20px_50px_-15px_rgba(30,27,75,0.35)]"
                 >
-                  <LogOut size={14} /> Çıkış yap
-                </button>
-              </div>
-            )}
+                  <div className="px-3 py-2 text-xs text-ink-mute">
+                    Oturum açık: <span className="font-medium text-ink">{username}</span>
+                  </div>
+                  <div className="h-px bg-edge my-1" />
+                  <button onClick={handleLogout} className={`${menuItem} text-ink-soft hover:text-ink hover:bg-canvas`}>
+                    <LogOut size={14} /> Çıkış yap
+                  </button>
+                </div>
+              )}
+            </div>
+          </header>
+
+          {/* Başlık alanı */}
+          <div className="pt-10 pb-24 flex flex-col md:flex-row md:items-end md:justify-between gap-6">
+            <div>
+              <h1 className="text-[32px] font-semibold tracking-tight">Projeler</h1>
+              <p className="mt-2 text-[15px] text-white/65">
+                Bileşenleri, arayüzleri ve tipleri proje bazında yönet.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {projects.length > 0 && (
+                <div className="relative">
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-mute" />
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur() }
+                    }}
+                    placeholder="Proje ara"
+                    className="w-64 h-10 bg-white border border-transparent rounded-lg pl-9 pr-9 text-sm text-ink
+                               placeholder-ink-mute focus:outline-none focus:ring-4 focus:ring-white/25 transition"
+                  />
+                  <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-ink-mute
+                                  border border-edge rounded px-1.5 py-0.5">/</kbd>
+                </div>
+              )}
+              <button
+                onClick={openCreate}
+                className="inline-flex items-center gap-1.5 h-10 rounded-lg px-4 text-sm font-semibold
+                           bg-mint hover:brightness-105 text-mint-ink
+                           shadow-[0_10px_24px_-12px_rgba(95,212,184,0.8)] transition"
+              >
+                <Plus size={16} /> Yeni proje
+              </button>
+            </div>
           </div>
         </div>
-      </header>
+      </section>
 
-      <main className="relative max-w-6xl mx-auto px-6 pt-14 pb-24">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-10">
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight">Projeler</h1>
-            <p className="mt-2 text-sm text-fg-soft">
-              {loading
-                ? 'Yükleniyor…'
-                : projects.length === 0
-                  ? 'Bileşenleri, arayüzleri ve tipleri proje bazında yönet.'
-                  : `${projects.length} proje · bileşenleri, arayüzleri ve tipleri proje bazında yönet.`}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {projects.length > 0 && (
-              <div className="relative">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-mute" />
-                <input
-                  ref={searchRef}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur() }
-                  }}
-                  placeholder="Proje ara"
-                  className="w-60 h-10 bg-night-panel border border-night-edge rounded-lg pl-9 pr-9 text-sm
-                             placeholder-fg-mute focus:outline-none focus:border-accent/60
-                             focus:ring-4 focus:ring-accent/10 transition"
-                />
-                <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-fg-mute
-                                border border-night-edge rounded px-1.5 py-0.5">/</kbd>
-              </div>
-            )}
-            <button onClick={openCreate} className={primaryBtn}>
-              <Plus size={16} /> Yeni proje
-            </button>
-          </div>
-        </div>
-
+      {/* İçerik — kartlar bandın üzerine biner */}
+      <main className="relative max-w-6xl mx-auto px-6 -mt-20 pb-24">
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-40 rounded-xl bg-night-panel border border-night-edge animate-pulse" />
+              <div key={i} className="h-44 rounded-2xl bg-white border border-edge animate-pulse" />
             ))}
           </div>
         ) : projects.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-night-strong py-20 px-6 flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-xl bg-accent/10 ring-1 ring-accent/20 text-accent flex items-center justify-center">
-              <Boxes size={22} />
+          <div className="rounded-2xl bg-white border border-edge py-20 px-6 flex flex-col items-center text-center
+                          shadow-[0_20px_50px_-30px_rgba(30,27,75,0.35)]">
+            <div className="w-14 h-14 rounded-2xl bg-indigo-50 ring-1 ring-indigo-100 text-brand flex items-center justify-center">
+              <Boxes size={24} />
             </div>
-            <p className="mt-5 text-base font-semibold">İlk projeni oluştur</p>
-            <p className="mt-1.5 text-sm text-fg-soft max-w-sm">
+            <p className="mt-5 text-lg font-semibold">İlk projeni oluştur</p>
+            <p className="mt-1.5 text-sm leading-6 text-ink-soft max-w-sm">
               Bir proje; haberleşen bileşenleri, aralarındaki arayüzleri ve ortak veri tiplerini bir arada tutar.
             </p>
             <button onClick={openCreate} className={`${primaryBtn} mt-7`}>
               <Plus size={16} /> Proje oluştur
             </button>
           </div>
-        ) : filtered.length === 0 ? (
-          <p className="py-20 text-center text-sm text-fg-soft">
-            <span className="text-fg">"{query}"</span> ile eşleşen proje bulunamadı.
-          </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filtered.map((p) => (
-              <div
-                key={p.id}
-                role="link"
-                tabIndex={0}
-                onClick={() => navigate(`/projects/${p.id}`)}
-                onKeyDown={(e) => e.key === 'Enter' && navigate(`/projects/${p.id}`)}
-                className="group relative h-40 flex flex-col rounded-xl border border-night-edge bg-night-panel p-5
-                           cursor-pointer transition duration-200
-                           hover:border-night-strong hover:bg-[#161b23]
-                           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-              >
-                {/* Hover'da üst kenarda ince vurgu çizgisi */}
-                <span
-                  aria-hidden
-                  className="absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent
-                             opacity-0 group-hover:opacity-100 transition-opacity"
-                />
+          <>
+            <div className="mb-4 h-8 flex items-center text-sm text-white/80">
+              {query
+                ? `${filtered.length} / ${projects.length} proje gösteriliyor`
+                : `${projects.length} proje`}
+            </div>
 
-                <div className="flex items-start justify-between gap-2">
-                  <div className={`w-10 h-10 rounded-lg ring-1 font-mono text-sm font-medium
-                                   flex items-center justify-center ${tint(p.id)}`}>
-                    {initials(p.name)}
-                  </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); setUserMenu(false); setMenuFor(menuFor === p.id ? null : p.id) }}
-                    className={`p-1.5 rounded-md text-fg-mute hover:text-fg hover:bg-white/5 transition
-                      ${menuFor === p.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
-                    title="Seçenekler"
-                  >
-                    <MoreHorizontal size={16} />
-                  </button>
-                </div>
-
-                <div className="mt-auto min-w-0 pr-6">
-                  <h3 className="text-[15px] font-semibold truncate">{p.name}</h3>
-                  <p className="mt-1 text-[13px] leading-5 text-fg-soft line-clamp-2">
-                    {p.description || <span className="text-fg-mute">Açıklama eklenmemiş</span>}
-                  </p>
-                </div>
-
-                <ArrowRight
-                  size={15}
-                  className="absolute right-5 bottom-5 text-accent opacity-0 -translate-x-1 transition
-                             group-hover:opacity-100 group-hover:translate-x-0"
-                />
-
-                {menuFor === p.id && (
+            {filtered.length === 0 ? (
+              <div className="rounded-2xl bg-white border border-edge py-16 text-center text-sm text-ink-soft">
+                <span className="font-medium text-ink">"{query}"</span> ile eşleşen proje bulunamadı.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {filtered.map((p) => (
                   <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute right-4 top-12 z-10 w-40 rounded-xl border border-night-edge bg-night-raised p-1
-                               shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)]"
+                    key={p.id}
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => navigate(`/projects/${p.id}`)}
+                    onKeyDown={(e) => e.key === 'Enter' && navigate(`/projects/${p.id}`)}
+                    className="group relative h-44 flex flex-col rounded-2xl border border-edge bg-white p-5
+                               cursor-pointer transition duration-200
+                               shadow-[0_12px_32px_-24px_rgba(30,27,75,0.35)]
+                               hover:-translate-y-0.5 hover:border-brand-focus/30
+                               hover:shadow-[0_24px_48px_-24px_rgba(46,42,120,0.45)]
+                               focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-focus/20"
                   >
-                    <button
-                      onClick={() => openEdit(p)}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-fg-soft hover:text-fg rounded-lg hover:bg-white/5"
-                    >
-                      <Pencil size={14} /> Düzenle
-                    </button>
-                    <button
-                      onClick={() => { setMenuFor(null); setDeleteProject(p) }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-300 rounded-lg hover:bg-rose-500/10"
-                    >
-                      <Trash2 size={14} /> Sil
-                    </button>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className={`w-11 h-11 rounded-xl ring-1 text-sm font-bold tracking-wide
+                                       flex items-center justify-center ${tint(p.id)}`}>
+                        {initials(p.name)}
+                      </div>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setUserMenu(false); setMenuFor(menuFor === p.id ? null : p.id) }}
+                        className={`p-1.5 rounded-md text-ink-mute hover:text-ink hover:bg-canvas transition
+                          ${menuFor === p.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
+                        title="Seçenekler"
+                      >
+                        <MoreHorizontal size={18} />
+                      </button>
+                    </div>
+
+                    <div className="mt-auto min-w-0">
+                      <h3 className="text-base font-semibold truncate">{p.name}</h3>
+                      <p className="mt-1 text-sm leading-5 text-ink-soft line-clamp-2">
+                        {p.description || <span className="text-ink-mute">Açıklama eklenmemiş</span>}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 pt-3 border-t border-edge flex items-center justify-between text-[13px]">
+                      <span className="text-ink-mute">Projeyi aç</span>
+                      <ArrowRight
+                        size={15}
+                        className="text-ink-mute transition group-hover:text-brand group-hover:translate-x-0.5"
+                      />
+                    </div>
+
+                    {menuFor === p.id && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute right-4 top-14 z-10 w-40 rounded-xl border border-edge bg-white p-1
+                                   shadow-[0_20px_50px_-15px_rgba(30,27,75,0.35)]"
+                      >
+                        <button onClick={() => openEdit(p)} className={`${menuItem} text-ink-soft hover:text-ink hover:bg-canvas`}>
+                          <Pencil size={14} /> Düzenle
+                        </button>
+                        <button
+                          onClick={() => { setMenuFor(null); setDeleteProject(p) }}
+                          className={`${menuItem} text-rose-600 hover:bg-rose-50`}
+                        >
+                          <Trash2 size={14} /> Sil
+                        </button>
+                      </div>
+                    )}
                   </div>
+                ))}
+
+                {!query && (
+                  <button
+                    onClick={openCreate}
+                    className="h-44 rounded-2xl border-2 border-dashed border-edge bg-white/50 text-ink-mute
+                               flex flex-col items-center justify-center gap-2 transition
+                               hover:border-brand-focus/40 hover:text-brand hover:bg-white"
+                  >
+                    <span className="w-10 h-10 rounded-full bg-canvas flex items-center justify-center">
+                      <Plus size={18} />
+                    </span>
+                    <span className="text-sm font-medium">Yeni proje</span>
+                  </button>
                 )}
               </div>
-            ))}
-
-            {!query && (
-              <button
-                onClick={openCreate}
-                className="h-40 rounded-xl border border-dashed border-night-strong text-fg-mute
-                           flex flex-col items-center justify-center gap-2 transition
-                           hover:border-accent/40 hover:text-accent hover:bg-accent/[0.03]"
-              >
-                <Plus size={18} />
-                <span className="text-sm font-medium">Yeni proje</span>
-              </button>
             )}
-          </div>
+          </>
         )}
       </main>
 
-      <Modal tone="night" open={showCreate} onClose={() => setShowCreate(false)} title="Yeni proje">
+      <Modal tone="light" open={showCreate} onClose={() => setShowCreate(false)} title="Yeni proje">
         {projectForm(handleCreate, 'Oluştur', () => setShowCreate(false))}
       </Modal>
 
-      <Modal tone="night" open={!!editProject} onClose={() => setEditProject(null)} title="Projeyi düzenle">
+      <Modal tone="light" open={!!editProject} onClose={() => setEditProject(null)} title="Projeyi düzenle">
         {projectForm(handleEdit, 'Kaydet', () => setEditProject(null))}
       </Modal>
 
-      <Modal tone="night" open={!!deleteProject} onClose={() => setDeleteProject(null)} title="Projeyi sil">
-        <p className="text-sm leading-6 text-fg-soft">
-          <span className="font-medium text-fg">{deleteProject?.name}</span> projesi ve içindeki tüm
+      <Modal tone="light" open={!!deleteProject} onClose={() => setDeleteProject(null)} title="Projeyi sil">
+        <p className="text-sm leading-6 text-ink-soft">
+          <span className="font-medium text-ink">{deleteProject?.name}</span> projesi ve içindeki tüm
           bileşen, arayüz ve tipler kalıcı olarak silinecek. Bu işlem geri alınamaz.
         </p>
         <div className="flex gap-2 justify-end pt-6">
           <button onClick={() => setDeleteProject(null)} className={ghostBtn}>İptal</button>
           <button
             onClick={handleDelete}
-            className="h-10 px-4 text-sm font-semibold bg-rose-500/90 hover:bg-rose-500 text-white rounded-lg transition-colors"
+            className="h-10 px-4 text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors"
           >
             Sil
           </button>

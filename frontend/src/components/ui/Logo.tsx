@@ -15,7 +15,7 @@ export default function Logo({ size = 'sm', onLight = false }: Props) {
   return (
     <span
       className={`font-bold leading-none select-none ${SIZES[size]}
-        ${onLight ? 'text-[#14151a]' : 'text-white'}`}
+        ${onLight ? 'text-ink' : 'text-white'}`}
     >
       YAZIT
     </span>
