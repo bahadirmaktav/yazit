@@ -85,6 +85,8 @@ Project → Interface (component_a ↔ component_b)
                      └── Message (direction: A_TO_B | B_TO_A, order)
                            └── Parameter (name, type_name, order, collection_kind?, array_size?)
 Project → CustomType (STRUCT | ENUM | BITFIELD, base_type) → TypeField
+Project → TestScenario (kind: SYSTEM | COMPONENT, component_id?, name, steps JSON)
+Component → ComponentScenarioEntry (scenario_id, order)   ← bileşen kartındaki senaryo listesi
 User ↔ Project  (ProjectMembership)
 ```
 - `A_TO_B` her zaman component_a gönderir, component_b alır — modelde server/client rolü yok.
@@ -93,6 +95,7 @@ User ↔ Project  (ProjectMembership)
 - ENUM/BITFIELD'ın wire tipi `base_type` (default `uint8`).
 - Primitif tip adları: `uint8..uint64`, `int8..int64`, `float`, `double`, `bool`, `string`.
 - Kullanıcı yalnızca `ProjectMembership` kaydı olan projeleri görür; diğerleri 404 döner.
+- `TestScenario.steps` backend için opak JSON'dur (biçimi Test Tool belirler). COMPONENT senaryosu oluşturulunca sahibine `ComponentScenarioEntry` otomatik açılır; SYSTEM senaryosu birden çok karta bağlanabilir. Bileşen silinince kendi senaryoları ve girişleri, sistem senaryosu silinince girişleri cascade ile silinir.
 
 ### API Layout
 Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). URL yapısı (koleksiyon route'ları trailing slash'lı, ör. `POST /projects/`):
@@ -104,6 +107,10 @@ Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). 
 GET /projects/{id}/components/{id}/generate   ← ZIP blob
 GET /projects/{id}/components/{id}/preview    ← {"files": ...} JSON (UI'daki kod önizleme)
 PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesaj sırası (UI sürükle-bırak)
+/projects/{id}/scenarios/{id}                  ← test senaryoları (?kind=SYSTEM|COMPONENT)
+/projects/{id}/components/{id}/scenario-entries/{id}   ← POST {scenario_id}: sistem senaryosunu karta bağla;
+                                                 DELETE: bağlantıyı kaldırır (COMPONENT senaryoda senaryoyu da siler)
+PUT .../scenario-entries/order                 ← {"ids": [...]} kart sırası
 ```
 Güncellemeler `PATCH` ile yapılır.
 
@@ -184,12 +191,16 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 - Senaryolar **test edilen gerçek bileşenin** bakış açısıyla yazılır; agent karşı tarafı simüle eder:
   - `IN` adımı: agent mesajı gerçek bileşene **enjekte eder** (parametre değerleriyle encode edip gönderir).
   - `OUT` adımı: agent gerçek bileşenden o `messageId`'li frame'i **bekler** (adım başına 7 sn) ve parametreleri decode edip beklenen değerlerle karşılaştırır. Farklı ID'li frame'ler `run.message.observed` olarak loglanıp atlanır.
-- Run başına tek TCP link vardır (bağlantı ayarı girilmiş peer'lerden biri). UI'daki rol **simüle edilen peer'in** (yani agent'ın) rolüdür: SERVER → agent `0.0.0.0:port`'ta dinler (host alanı gizli; başka kartlardaki bileşen PC'nin ağ IP'siyle bağlanabilir), CLIENT → agent girilen host:port'a bağlanır; CLIENT bağlantısı reddedilirse SERVER'a, SERVER portu doluysa CLIENT'a otomatik geçer (`run.link.role_fallback`).
-- Senaryolar, bağlantı ayarları ve aktif bileşen seçimi **yalnızca UI state'inde** tutulur (backend'de yok). Kalıcılık için bileşen bazında `.idltest.json` export/import kullanılır (`schemaVersion: "1.0"`, `kind: "idl-test-scenarios"`).
-- Adım başlığı formatı `Service/PeerComponent/Message`; `messageId` yoksa başlık + yön ile eşleştirilir.
+- Bir run birden çok link açabilir: adımlarda geçen her simüle peer için bir TCP link (`plan.links[]`, adımda `linkId` = peer id). Hepsi agent'ın tek Node.js event loop'unda, thread'siz yönetilir; her linkin kendi frame kuyruğu vardır, OUT adımı yalnızca kendi linkini dinler. Eski tekil `plan.link` hâlâ kabul edilir. UI'daki rol **simüle edilen peer'in** (yani agent'ın) rolüdür: SERVER → agent `0.0.0.0:port`'ta dinler (host alanı gizli; başka kartlardaki bileşen PC'nin ağ IP'siyle bağlanabilir), CLIENT → agent girilen host:port'a bağlanır; CLIENT bağlantısı reddedilirse SERVER'a, SERVER portu doluysa CLIENT'a otomatik geçer (`run.link.role_fallback`).
+- **Senaryolar DB'de** saklanır (düzenlemeler ~600 ms debounce ile otomatik `PATCH`'lenir; koşum durumu ve açık/kapalı bayrakları kaydedilmez). Bağlantı ayarları ve aktif bileşen seçimi **yalnızca UI state'inde** kalır.
+- İki senaryo türü:
+  - **Bileşen senaryosu**: bileşen kartına ait, adımlar o bileşenin gözünden `IN`/`OUT`.
+  - **Sistem senaryosu** (üst bant → "Sistem senaryoları" paneli): bileşenler arası mesaj akışı, adımlar `Gönderen → Alıcı` (yön saklanmaz, `messageId`'den türetilir). Bileşen kartlarına **bağlı referans** olarak eklenir, kartta salt-okunurdur ve `frontend/src/lib/scenarioProjection.ts` ile o bileşenin gözünden projekte edilir: gönderen = bileşen & alıcı simüle → `OUT`; alıcı = bileşen & gönderen simüle → `IN`; karşı taraf da aktifse ya da bileşen adımda yoksa adım atlanır (kart başlığındaki göz ikonuyla gösterilir/gizlenir, run'a girmez).
+- Export/import: bileşen senaryoları `.idltest.json` (`schemaVersion: "1.0"`, `kind: "idl-test-scenarios"`), sistem senaryoları `kind: "idl-system-scenarios"`. Import mevcutların üzerine yazmaz, DB'ye ekler.
+- Adımlar `messageId` ile çözülür; `messageId`'si olmayan ya da projede bulunmayan adım koşturulmaz. Bileşen kartındaki adım başlığı `Service/PeerComponent/Message`.
 - Bilinen kısıt: agent enum isimlerini (`RobotMode::Autonomous`) yalnızca üst seviye `OUT` parametrelerinde sayıya çevirir. `IN` adımlarında ve struct içindeki enum alanlarında isim `0` olarak kodlanır/karşılaştırılır — sayısal değer kullan.
 
-Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`.
+Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`.
 
 ## Conventions
 
