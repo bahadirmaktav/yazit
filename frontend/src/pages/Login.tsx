@@ -193,10 +193,6 @@ export default function Login() {
           />
         </div>
 
-        <div className="relative">
-          <span className="text-white"><Logo /></span>
-        </div>
-
         <div className="relative flex-1 flex flex-col items-center justify-center py-10">
           <StagesVisual />
           <div className="mt-12 text-center max-w-md">
@@ -215,12 +211,11 @@ export default function Login() {
 
       {/* Sağ: beyaz giriş alanı */}
       <main className="flex flex-col px-6 sm:px-12 py-10 text-[#0f1115]">
-        <div className="lg:hidden">
-          <Logo onLight />
-        </div>
-
         <div className="flex-1 flex items-center justify-center">
           <div className="w-full max-w-[380px]">
+            <div className="mb-12">
+              <Logo size="md" onLight />
+            </div>
             <h1 className="text-[28px] font-semibold tracking-tight">Giriş yap</h1>
             <p className="mt-2 text-[15px] text-[#5b616e]">Çalışma alanına devam etmek için bilgilerini gir.</p>
 
