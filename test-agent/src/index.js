@@ -230,7 +230,7 @@ function deepEquals(a, b) {
   return a === b
 }
 
-function createFrameReader(socket, runState) {
+function createFrameReader(socket, linkState) {
   const queue = []
   const waiters = []
   let buf = Buffer.alloc(0)
@@ -271,7 +271,7 @@ function createFrameReader(socket, runState) {
     }
   })
 
-  runState.frameReader = {
+  linkState.frameReader = {
     nextFrame(timeoutMs = STEP_TIMEOUT_MS) {
       if (queue.length > 0) return Promise.resolve(queue.shift())
       return new Promise((resolve, reject) => {
@@ -295,7 +295,7 @@ function createFrameReader(socket, runState) {
   }
 }
 
-function connectLink(link, runState) {
+function connectLink(link, linkState, linkId = 'default') {
   if (!link || typeof link !== 'object') {
     return Promise.reject(new Error('Baglanti konfigurasyonu yok'))
   }
@@ -317,8 +317,8 @@ function connectLink(link, runState) {
     }, 2000)
     socket.once('connect', () => {
       clearTimeout(timeout)
-      runState.socket = socket
-      createFrameReader(socket, runState)
+      linkState.socket = socket
+      createFrameReader(socket, linkState)
       resolve(socket)
     })
     socket.once('error', (err) => {
@@ -329,13 +329,13 @@ function connectLink(link, runState) {
 
   const connectAsServer = () => new Promise((resolve, reject) => {
     const server = net.createServer((socket) => {
-      runState.server = server
-      runState.socket = socket
-      createFrameReader(socket, runState)
+      linkState.server = server
+      linkState.socket = socket
+      createFrameReader(socket, linkState)
       clearTimeout(timeout)
       resolve(socket)
     })
-    runState.server = server
+    linkState.server = server
     server.once('error', (err) => {
       clearTimeout(timeout)
       reject(err)
@@ -351,7 +351,7 @@ function connectLink(link, runState) {
     return connectAsClient().catch((err) => {
       const code = err && typeof err === 'object' ? err.code : undefined
       if (code === 'ECONNREFUSED') {
-        broadcastEvent('run.link.role_fallback', { reason: 'client_refused', fallbackRole: 'SERVER', host, port })
+        broadcastEvent('run.link.role_fallback', { linkId, reason: 'client_refused', fallbackRole: 'SERVER', host, port })
         return connectAsServer()
       }
       throw err
@@ -361,7 +361,7 @@ function connectLink(link, runState) {
   return connectAsServer().catch((err) => {
     const code = err && typeof err === 'object' ? err.code : undefined
     if (code === 'EADDRINUSE') {
-      broadcastEvent('run.link.role_fallback', { reason: 'server_port_in_use', fallbackRole: 'CLIENT', host, port })
+      broadcastEvent('run.link.role_fallback', { linkId, reason: 'server_port_in_use', fallbackRole: 'CLIENT', host, port })
       return connectAsClient()
     }
     throw err
@@ -369,8 +369,20 @@ function connectLink(link, runState) {
 }
 
 function closeRunResources(runState) {
-  try { runState.socket?.destroy() } catch {}
-  try { runState.server?.close() } catch {}
+  for (const link of runState.links?.values() ?? []) {
+    try { link.socket?.destroy() } catch {}
+    try { link.server?.close() } catch {}
+  }
+}
+
+// Plan, birden çok link içerebilir (plan.links). Eski tekil plan.link 'default' linki olur.
+// Her link kendi soketi ve frame kuyruğuyla bağımsızdır; hepsi aynı event loop'ta çalışır.
+function planLinks(plan) {
+  if (Array.isArray(plan.links) && plan.links.length > 0) {
+    return plan.links.map((link, i) => ({ ...link, linkId: String(link?.linkId ?? `link-${i}`) }))
+  }
+  if (plan.link && typeof plan.link === 'object') return [{ ...plan.link, linkId: 'default' }]
+  return []
 }
 
 async function executeRun(runId) {
@@ -382,8 +394,22 @@ async function executeRun(runId) {
   const typeAliases = typeof plan.typeAliases === 'object' && plan.typeAliases !== null ? plan.typeAliases : {}
 
   try {
-    await connectLink(plan.link, runState)
-    broadcastEvent('run.started', { runId, stepCount: steps.length, scenarioKey })
+    const links = planLinks(plan)
+    if (links.length === 0) throw new Error('Baglanti konfigurasyonu yok')
+    for (const link of links) {
+      runState.links.set(link.linkId, { linkId: link.linkId, peerName: link.peerName, socket: null, server: null, frameReader: null })
+    }
+    await Promise.all(links.map(async (link) => {
+      try {
+        await connectLink(link, runState.links.get(link.linkId), link.linkId)
+      } catch (err) {
+        const label = link.peerName || link.linkId
+        throw new Error(`${label} linki acilamadi: ${err instanceof Error ? err.message : err}`)
+      }
+      broadcastEvent('run.link.connected', { runId, scenarioKey, linkId: link.linkId, peerName: link.peerName })
+    }))
+    const defaultLinkId = links[0].linkId
+    broadcastEvent('run.started', { runId, stepCount: steps.length, scenarioKey, linkCount: links.length })
 
     for (const step of steps) {
       if (runState.stopRequested) throw new Error('Run durduruldu')
@@ -392,6 +418,13 @@ async function executeRun(runId) {
       const messageId = Number(step?.messageId)
       const params = Array.isArray(step?.params) ? step.params : []
       const paramStatus = {}
+      const linkId = step?.linkId != null ? String(step.linkId) : defaultLinkId
+      const link = runState.links.get(linkId)
+      if (!link) {
+        for (const p of params) paramStatus[String(p?.id ?? 0)] = 'failed'
+        broadcastEvent('run.step.result', { runId, scenarioKey, stepId, direction, messageName: step?.messageName || 'message', status: 'failed', paramStatus })
+        throw new Error(`Adim icin link bulunamadi: ${linkId}`)
+      }
 
       if (!Number.isInteger(messageId) || messageId <= 0) {
         for (const p of params) paramStatus[String(p?.id ?? 0)] = 'failed'
@@ -401,9 +434,9 @@ async function executeRun(runId) {
 
       if (direction === 'IN') {
         const payload = Buffer.concat(params.map((p) => encodeNode(p.wireType || p.typeName, p.node, p.value, typeAliases)))
-        runState.socket.write(buildFrame(messageId, payload))
+        link.socket.write(buildFrame(messageId, payload))
         for (const p of params) paramStatus[String(p?.id ?? 0)] = 'passed'
-        broadcastEvent('run.message.injected', { runId, scenarioKey, stepId, messageId, messageName: step?.messageName || 'message' })
+        broadcastEvent('run.message.injected', { runId, scenarioKey, stepId, linkId, messageId, messageName: step?.messageName || 'message' })
         broadcastEvent('run.step.result', { runId, scenarioKey, stepId, direction, messageName: step?.messageName || 'message', status: 'passed', paramStatus })
         continue
       }
@@ -412,9 +445,9 @@ async function executeRun(runId) {
       const deadline = Date.now() + STEP_TIMEOUT_MS
       while (!matchedFrame && Date.now() < deadline) {
         const left = Math.max(100, deadline - Date.now())
-        const frame = await runState.frameReader.nextFrame(left)
+        const frame = await link.frameReader.nextFrame(left)
         if (frame.type !== messageId) {
-          broadcastEvent('run.message.observed', { runId, scenarioKey, stepId, observedMessageId: frame.type, expectedMessageId: messageId })
+          broadcastEvent('run.message.observed', { runId, scenarioKey, stepId, linkId, observedMessageId: frame.type, expectedMessageId: messageId })
           continue
         }
         matchedFrame = frame
@@ -453,6 +486,7 @@ async function executeRun(runId) {
         runId,
         scenarioKey,
         stepId,
+        linkId,
         direction,
         messageName: step?.messageName || 'message',
         status: failed ? 'failed' : 'passed',
@@ -502,7 +536,7 @@ function handleCommand(ws, data) {
   if (method === 'run.start') {
     const runId = typeof params.runId === 'string' && params.runId.trim().length > 0 ? params.runId : `run-${Date.now()}`
     const plan = typeof params.plan === 'object' && params.plan !== null ? params.plan : { steps: [] }
-    const runState = { startedAt: nowIso(), plan, stopRequested: false, socket: null, server: null, frameReader: null }
+    const runState = { startedAt: nowIso(), plan, stopRequested: false, links: new Map() }
     runs.set(runId, runState)
     send(ws, { id, result: { runId, status: 'started' } })
 
