@@ -82,7 +82,7 @@ Yalnızca `controller_app` üretilir (TCP server). Karşı taraf (Robot) gerçek
 Project → Component
 Project → Interface (component_a ↔ component_b)
                └── Service (name only)
-                     └── Message (direction: A_TO_B | B_TO_A)
+                     └── Message (direction: A_TO_B | B_TO_A, order)
                            └── Parameter (name, type_name, order, collection_kind?, array_size?)
 Project → CustomType (STRUCT | ENUM | BITFIELD, base_type) → TypeField
 User ↔ Project  (ProjectMembership)
@@ -103,10 +103,11 @@ Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). 
 /projects/{id}/types/{id}/fields/{id}
 GET /projects/{id}/components/{id}/generate   ← ZIP blob
 GET /projects/{id}/components/{id}/preview    ← {"files": ...} JSON (UI'daki kod önizleme)
+PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesaj sırası (UI sürükle-bırak)
 ```
 Güncellemeler `PATCH` ile yapılır.
 
-`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez. Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
+`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez; basit yeni kolonlar `app/main.py`'deki `_add_missing_columns()` listesine eklenirse startup'ta `ALTER TABLE` ile tamamlanır (ör. `messages.order`). Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
@@ -121,7 +122,7 @@ bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitin
 - `src/pages/ProjectEditor.tsx` — ana editör: sol panel (interface tanımı + tipler), sağ panel (React Flow canvas + alt liste), kod önizleme ve Test Tool sekmeleri
 - `src/pages/TestToolRunnerPage.tsx` — test aracı: aktif bileşen seçimi, bağlantı ayarları, senaryo/adım editörü, run kontrolü, event log
 - `src/components/canvas/` — React Flow custom node (`ComponentNode`), edge (`InterfaceEdge`), `CustomMiniMap`
-- `src/components/panels/` — `RightPanel` (servis/mesaj/parametre ağacı), `TypesPanel` (struct/enum/bitfield), `CodePreviewPanel`, `TestToolPanel` (runner sayfasına giriş)
+- `src/components/panels/` — `RightPanel` (servis/mesaj/parametre ağacı + sağda ekleme/düzenleme inspector'ı, `@dnd-kit` ile mesaj sıralama), `TypesPanel` (struct/enum/bitfield), `CodePreviewPanel`, `TestToolPanel` (runner sayfasına giriş)
 - `src/components/ui/` — `Modal`, `ContextMenu`
 
 Vite dev proxy: `/api/*` → `http://localhost:8000/*` (prefix'i soyar).

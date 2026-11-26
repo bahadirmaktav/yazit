@@ -37,6 +37,7 @@ export interface Message {
   service_id: number
   name: string
   direction: MessageDirection
+  order: number
 }
 
 export interface Parameter {

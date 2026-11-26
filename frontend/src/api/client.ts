@@ -99,6 +99,8 @@ export const messagesApi = {
     api.post<Message>(`${msgBase(pid, iid, sid)}/`, data),
   update: (pid: number, iid: number, sid: number, mid: number, data: Partial<{ name: string; direction: string }>) =>
     api.patch<Message>(`${msgBase(pid, iid, sid)}/${mid}`, data),
+  reorder: (pid: number, iid: number, sid: number, ids: number[]) =>
+    api.put<Message[]>(`${msgBase(pid, iid, sid)}/order`, { ids }),
   delete: (pid: number, iid: number, sid: number, mid: number) =>
     api.delete(`${msgBase(pid, iid, sid)}/${mid}`),
 }

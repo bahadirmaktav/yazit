@@ -1,11 +1,21 @@
-import { useEffect, useState, useCallback } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, Layers, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import {
+  ArrowLeft, ArrowLeftRight, ArrowRight, Braces, ChevronDown, ChevronRight, GripVertical, Layers,
+  MousePointerClick, Pencil, Plus, Trash2, X,
+} from 'lucide-react'
+import {
+  DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors,
+} from '@dnd-kit/core'
+import type { DragEndEvent, Modifier } from '@dnd-kit/core'
+import {
+  SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import { messagesApi, parametersApi, servicesApi } from '../../api/client'
 import type { Component, Interface, Message, MessageDirection, Parameter, Service } from '../../api/types'
-import Modal from '../ui/Modal'
 import {
-  btnGhost, btnPrimary, dashedAdd, iconBtn, iconBtnDanger, inputCls, labelCls,
-  sectionLabel, segment, segmentGroup,
+  btnGhost, btnPrimary, iconBtn, iconBtnDanger, inputCls, labelCls, sectionLabel, segment, segmentGroup,
 } from '../ui/styles'
 
 const PRIMITIVES = [
@@ -13,6 +23,51 @@ const PRIMITIVES = [
   'int8','int16','int32','int64',
   'float','double','bool','string',
 ]
+
+const DIRECTIONS: MessageDirection[] = ['A_TO_B', 'B_TO_A']
+
+/** Yön renkleri: A→B yeşil, B→A gök mavisi. */
+const DIR_TONE: Record<MessageDirection, { chip: string; tile: string; add: string }> = {
+  A_TO_B: {
+    chip: 'bg-emerald-50 text-emerald-700 border-emerald-200/70',
+    tile: 'bg-emerald-50 text-emerald-600',
+    add:  'border-emerald-300/70 text-emerald-700 hover:bg-emerald-50 hover:border-emerald-400',
+  },
+  B_TO_A: {
+    chip: 'bg-sky-50 text-sky-700 border-sky-200/70',
+    tile: 'bg-sky-50 text-sky-600',
+    add:  'border-sky-300/70 text-sky-700 hover:bg-sky-50 hover:border-sky-400',
+  },
+}
+
+/** Sürüklemeyi dikey eksenle sınırla. */
+const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 })
+
+type Collection = 'list' | 'array' | null
+
+type Editor =
+  | { kind: 'service'; mode: 'add' }
+  | { kind: 'service'; mode: 'edit'; service: Service }
+  | { kind: 'message'; mode: 'add'; serviceId: number }
+  | { kind: 'message'; mode: 'edit'; serviceId: number; msg: Message }
+  | { kind: 'param'; mode: 'add'; serviceId: number; messageId: number }
+  | { kind: 'param'; mode: 'edit'; serviceId: number; messageId: number; param: Parameter }
+
+interface Form {
+  name: string
+  direction: MessageDirection
+  type_name: string
+  collection_kind: Collection
+  array_size: string
+}
+
+const emptyForm: Form = { name: '', direction: 'A_TO_B', type_name: 'uint8', collection_kind: null, array_size: '' }
+
+function typeLabel(p: { type_name: string; collection_kind: Collection; array_size: number | null }) {
+  if (p.collection_kind === 'list') return `list<${p.type_name}>`
+  if (p.collection_kind === 'array') return `${p.type_name}[${p.array_size}]`
+  return p.type_name
+}
 
 interface Props {
   projectId: number
@@ -29,6 +84,43 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
   const [expandedMessages, setExpandedMessages] = useState<Set<number>>(new Set())
   const [collapsedServices, setCollapsedServices] = useState<Set<number>>(new Set())
 
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [form, setForm] = useState<Form>(emptyForm)
+  const [flash, setFlash] = useState('')
+  const [editorKey, setEditorKey] = useState(0)
+
+  const compA = components.find((c) => c.id === iface.component_a_id)
+  const compB = components.find((c) => c.id === iface.component_b_id)
+
+  const dirLabel = (dir: MessageDirection) =>
+    dir === 'A_TO_B'
+      ? `${compA?.name ?? 'A'} → ${compB?.name ?? 'B'}`
+      : `${compB?.name ?? 'B'} → ${compA?.name ?? 'A'}`
+
+  // --- Loading ---------------------------------------------------------------
+  const loadParameters = useCallback(async (serviceId: number, messageId: number) => {
+    const res = await parametersApi.list(projectId, iface.id, serviceId, messageId)
+    setParameters((prev) => ({ ...prev, [messageId]: res.data }))
+  }, [projectId, iface.id])
+
+  const loadMessages = useCallback(async (serviceId: number) => {
+    const res = await messagesApi.list(projectId, iface.id, serviceId)
+    setMessages((prev) => ({ ...prev, [serviceId]: res.data }))
+    for (const m of res.data) loadParameters(serviceId, m.id)
+  }, [projectId, iface.id, loadParameters])
+
+  const loadServices = useCallback(async () => {
+    const res = await servicesApi.list(projectId, iface.id)
+    setServices(res.data)
+    for (const svc of res.data) loadMessages(svc.id)
+  }, [projectId, iface.id, loadMessages])
+
+  useEffect(() => {
+    setEditor(null)
+    loadServices()
+  }, [loadServices])
+
+  // --- Tree toggles ------------------------------------------------------------
   const toggleService = (svcId: number) => {
     setCollapsedServices((prev) => {
       const next = new Set(prev)
@@ -37,540 +129,682 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
     })
   }
 
-  // Modals
-  const [addSvcOpen, setAddSvcOpen] = useState(false)
-  const [svcName, setSvcName] = useState('')
-  const [editSvcCtx, setEditSvcCtx] = useState<Service | null>(null)
-  const [editSvcName, setEditSvcName] = useState('')
-
-  const [addMsgCtx, setAddMsgCtx] = useState<{ serviceId: number; direction: MessageDirection } | null>(null)
-  const [msgName, setMsgName] = useState('')
-
-  const [addParamCtx, setAddParamCtx] = useState<{ serviceId: number; messageId: number } | null>(null)
-  const [paramForm, setParamForm] = useState({
-    name: '',
-    type_name: 'uint8',
-    collection_kind: null as 'list' | 'array' | null,
-    array_size: '',
-  })
-
-  // Edit message modal
-  const [editMsgCtx, setEditMsgCtx] = useState<{ serviceId: number; msg: Message } | null>(null)
-  const [editMsgName, setEditMsgName] = useState('')
-
-  // Edit parameter modal
-  const [editParamCtx, setEditParamCtx] = useState<{ serviceId: number; messageId: number; param: Parameter } | null>(null)
-  const [editParamForm, setEditParamForm] = useState({
-    name: '',
-    type_name: 'uint8',
-    collection_kind: null as 'list' | 'array' | null,
-    array_size: '',
-  })
-
-  const compA = components.find((c) => c.id === iface.component_a_id)
-  const compB = components.find((c) => c.id === iface.component_b_id)
-
-  const loadServices = useCallback(async () => {
-    const res = await servicesApi.list(projectId, iface.id)
-    setServices(res.data)
-    for (const svc of res.data) {
-      loadMessages(svc.id)
-    }
-  }, [projectId, iface.id])
-
-  const loadMessages = async (serviceId: number) => {
-    const res = await messagesApi.list(projectId, iface.id, serviceId)
-    setMessages((prev) => ({ ...prev, [serviceId]: res.data }))
-  }
-
-  const loadParameters = async (serviceId: number, messageId: number) => {
-    const res = await parametersApi.list(projectId, iface.id, serviceId, messageId)
-    setParameters((prev) => ({ ...prev, [messageId]: res.data }))
-  }
-
-  useEffect(() => { loadServices() }, [loadServices])
-
-  const toggleMessage = (msgId: number, svcId: number) => {
+  const toggleMessage = (msgId: number) => {
     setExpandedMessages((prev) => {
       const next = new Set(prev)
-      if (next.has(msgId)) {
-        next.delete(msgId)
-      } else {
-        next.add(msgId)
-        loadParameters(svcId, msgId)
-      }
+      next.has(msgId) ? next.delete(msgId) : next.add(msgId)
       return next
     })
   }
 
-  // --- Handlers ---
-  const handleAddService = async () => {
-    if (!svcName.trim()) return
-    await servicesApi.create(projectId, iface.id, { name: svcName.trim() })
-    setAddSvcOpen(false)
-    setSvcName('')
-    loadServices()
+  const expandMessage = (msgId: number) =>
+    setExpandedMessages((prev) => (prev.has(msgId) ? prev : new Set(prev).add(msgId)))
+
+  // --- Editor ------------------------------------------------------------------
+  const openEditor = (e: Editor) => {
+    setEditor(e)
+    setFlash('')
+    setEditorKey((k) => k + 1)
+    if (e.kind === 'service') {
+      setForm({ ...emptyForm, name: e.mode === 'edit' ? e.service.name : '' })
+    } else if (e.kind === 'message') {
+      setForm(e.mode === 'edit'
+        ? { ...emptyForm, name: e.msg.name, direction: e.msg.direction }
+        : { ...emptyForm, direction: form.direction })
+    } else {
+      if (e.mode === 'edit') {
+        setForm({
+          ...emptyForm,
+          name: e.param.name,
+          type_name: e.param.type_name,
+          collection_kind: e.param.collection_kind,
+          array_size: e.param.array_size == null ? '' : String(e.param.array_size),
+        })
+      } else {
+        setForm(emptyForm)
+        expandMessage(e.messageId)
+      }
+    }
   }
 
-  const handleDeleteService = async (svcId: number) => {
-    if (!confirm('Servisi silmek istiyor musunuz?')) return
-    await servicesApi.delete(projectId, iface.id, svcId)
-    loadServices()
+  const closeEditor = () => { setEditor(null); setFlash('') }
+
+  const openAddMessage = (serviceId: number, direction: MessageDirection) => {
+    openEditor({ kind: 'message', mode: 'add', serviceId })
+    setForm({ ...emptyForm, direction })
   }
 
-  const handleEditService = async () => {
-    if (!editSvcCtx || !editSvcName.trim()) return
-    await servicesApi.update(projectId, iface.id, editSvcCtx.id, { name: editSvcName.trim() })
-    setEditSvcCtx(null)
-    setEditSvcName('')
-    loadServices()
+  const formValid =
+    form.name.trim().length > 0 &&
+    !(editor?.kind === 'param' && form.collection_kind === 'array' &&
+      (!form.array_size || parseInt(form.array_size) < 1))
+
+  /** Ekleme sonrası formu açık tut, adı temizle — art arda giriş için. */
+  const continueAdding = (label: string) => {
+    setFlash(`"${label}" eklendi`)
+    setForm((f) => ({ ...f, name: '' }))
+    setEditorKey((k) => k + 1)
   }
 
-  const handleAddMessage = async () => {
-    if (!addMsgCtx || !msgName.trim()) return
-    await messagesApi.create(projectId, iface.id, addMsgCtx.serviceId, {
-      name: msgName.trim(),
-      direction: addMsgCtx.direction,
-    })
-    const sid = addMsgCtx.serviceId
-    setAddMsgCtx(null)
-    setMsgName('')
-    loadMessages(sid)
+  const handleSubmit = async () => {
+    if (!editor || !formValid) return
+    const name = form.name.trim()
+
+    if (editor.kind === 'service') {
+      if (editor.mode === 'add') {
+        await servicesApi.create(projectId, iface.id, { name })
+        closeEditor()
+      } else {
+        await servicesApi.update(projectId, iface.id, editor.service.id, { name })
+        closeEditor()
+      }
+      loadServices()
+      return
+    }
+
+    if (editor.kind === 'message') {
+      if (editor.mode === 'add') {
+        await messagesApi.create(projectId, iface.id, editor.serviceId, { name, direction: form.direction })
+        continueAdding(name)
+      } else {
+        await messagesApi.update(projectId, iface.id, editor.serviceId, editor.msg.id, { name, direction: form.direction })
+        closeEditor()
+      }
+      loadMessages(editor.serviceId)
+      return
+    }
+
+    const payload = {
+      name,
+      type_name: form.type_name,
+      collection_kind: form.collection_kind,
+      array_size: form.collection_kind === 'array' ? parseInt(form.array_size) : null,
+    }
+    if (editor.mode === 'add') {
+      const existing = parameters[editor.messageId] ?? []
+      await parametersApi.create(projectId, iface.id, editor.serviceId, editor.messageId, { ...payload, order: existing.length })
+      continueAdding(name)
+    } else {
+      await parametersApi.update(projectId, iface.id, editor.serviceId, editor.messageId, editor.param.id, payload)
+      closeEditor()
+    }
+    loadParameters(editor.serviceId, editor.messageId)
   }
 
-  const handleDeleteMessage = async (svcId: number, msgId: number) => {
-    if (!confirm('Mesajı silmek istiyor musunuz?')) return
-    await messagesApi.delete(projectId, iface.id, svcId, msgId)
-    loadMessages(svcId)
+  const handleDelete = async () => {
+    if (!editor || editor.mode !== 'edit') return
+    if (editor.kind === 'service') {
+      if (!confirm(`"${editor.service.name}" servisini ve tüm mesajlarını silmek istiyor musunuz?`)) return
+      await servicesApi.delete(projectId, iface.id, editor.service.id)
+      closeEditor()
+      loadServices()
+    } else if (editor.kind === 'message') {
+      if (!confirm(`"${editor.msg.name}" mesajını silmek istiyor musunuz?`)) return
+      await messagesApi.delete(projectId, iface.id, editor.serviceId, editor.msg.id)
+      closeEditor()
+      loadMessages(editor.serviceId)
+    } else {
+      await parametersApi.delete(projectId, iface.id, editor.serviceId, editor.messageId, editor.param.id)
+      closeEditor()
+      loadParameters(editor.serviceId, editor.messageId)
+    }
   }
 
-  const handleAddParameter = async () => {
-    if (!addParamCtx || !paramForm.name.trim()) return
-    if (paramForm.collection_kind === 'array' && (!paramForm.array_size || parseInt(paramForm.array_size) < 1)) return
-    const existing = parameters[addParamCtx.messageId] ?? []
-    await parametersApi.create(projectId, iface.id, addParamCtx.serviceId, addParamCtx.messageId, {
-      name: paramForm.name.trim(),
-      type_name: paramForm.type_name,
-      order: existing.length,
-      collection_kind: paramForm.collection_kind,
-      array_size: paramForm.collection_kind === 'array' ? parseInt(paramForm.array_size) : null,
-    })
-    loadParameters(addParamCtx.serviceId, addParamCtx.messageId)
-    setAddParamCtx(null)
-    setParamForm({ name: '', type_name: 'uint8', collection_kind: null, array_size: '' })
-  }
-
-  const handleDeleteParameter = async (svcId: number, msgId: number, paramId: number) => {
-    await parametersApi.delete(projectId, iface.id, svcId, msgId, paramId)
-    loadParameters(svcId, msgId)
-  }
-
-  const handleEditMessage = async () => {
-    if (!editMsgCtx || !editMsgName.trim()) return
-    await messagesApi.update(projectId, iface.id, editMsgCtx.serviceId, editMsgCtx.msg.id, { name: editMsgName.trim() })
-    const sid = editMsgCtx.serviceId
-    setEditMsgCtx(null)
-    setEditMsgName('')
-    loadMessages(sid)
-  }
-
-  const handleEditParameter = async () => {
-    if (!editParamCtx || !editParamForm.name.trim()) return
-    if (editParamForm.collection_kind === 'array' && (!editParamForm.array_size || parseInt(editParamForm.array_size) < 1)) return
-    await parametersApi.update(projectId, iface.id, editParamCtx.serviceId, editParamCtx.messageId, editParamCtx.param.id, {
-      name: editParamForm.name.trim(),
-      type_name: editParamForm.type_name,
-      collection_kind: editParamForm.collection_kind,
-      array_size: editParamForm.collection_kind === 'array' ? parseInt(editParamForm.array_size) : null,
-    })
-    const { serviceId, messageId } = editParamCtx
-    setEditParamCtx(null)
-    loadParameters(serviceId, messageId)
-  }
-
-  const dirLabel = (dir: MessageDirection) =>
-    dir === 'A_TO_B'
-      ? `${compA?.name ?? 'A'} → ${compB?.name ?? 'B'}`
-      : `${compB?.name ?? 'B'} → ${compA?.name ?? 'A'}`
-
-  const openAddMsg = (serviceId: number, direction: MessageDirection) => {
-    setAddMsgCtx({ serviceId, direction })
-    setMsgName('')
-  }
-
-  const typeSelect = (value: string, onChange: (v: string) => void) => (
-    <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}>
-      <optgroup label="Primitifler">
-        {PRIMITIVES.map((t) => <option key={t} value={t}>{t}</option>)}
-      </optgroup>
-      {customTypeNames.length > 0 && (
-        <optgroup label="Kullanıcı tanımlı">
-          {customTypeNames.map((t) => <option key={t} value={t}>{t}</option>)}
-        </optgroup>
-      )}
-    </select>
+  // --- Drag & drop -------------------------------------------------------------
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
-  const collectionPicker = (value: 'list' | 'array' | null, onChange: (v: 'list' | 'array' | null) => void) => (
-    <div className={segmentGroup}>
-      {(['scalar', 'list', 'array'] as const).map((kind) => {
-        const v = kind === 'scalar' ? null : kind
-        return (
-          <button key={kind} type="button" onClick={() => onChange(v)} className={segment(value === v)}>
-            {kind === 'scalar' ? 'Tekil' : kind === 'list' ? 'Liste' : 'Dizi'}
-          </button>
-        )
-      })}
-    </div>
-  )
+  const handleDragEnd = async (serviceId: number, dir: MessageDirection, event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const all = messages[serviceId] ?? []
+    const group = all.filter((m) => m.direction === dir)
+    const from = group.findIndex((m) => m.id === active.id)
+    const to = group.findIndex((m) => m.id === over.id)
+    if (from < 0 || to < 0) return
+    const moved = arrayMove(group, from, to)
+    const other = all.filter((m) => m.direction !== dir)
+    const next = dir === 'A_TO_B' ? [...moved, ...other] : [...other, ...moved]
+    setMessages((prev) => ({ ...prev, [serviceId]: next.map((m, i) => ({ ...m, order: i })) }))
+    try {
+      await messagesApi.reorder(projectId, iface.id, serviceId, next.map((m) => m.id))
+    } catch {
+      loadMessages(serviceId)
+    }
+  }
 
-  const modalActions = (onCancel: () => void, onOk: () => void, okLabel: string) => (
-    <div className="flex gap-2 justify-end pt-1">
-      <button onClick={onCancel} className={btnGhost}>İptal</button>
-      <button onClick={onOk} className={btnPrimary}>{okLabel}</button>
-    </div>
-  )
+  // --- Derived -----------------------------------------------------------------
+  const allMessages = Object.values(messages).flat()
+  const stats = {
+    services: services.length,
+    aToB: allMessages.filter((m) => m.direction === 'A_TO_B').length,
+    bToA: allMessages.filter((m) => m.direction === 'B_TO_A').length,
+    params: allMessages.reduce((n, m) => n + (parameters[m.id]?.length ?? 0), 0),
+  }
+
+  const isEditing = {
+    service: (id: number) => editor?.kind === 'service' && editor.mode === 'edit' && editor.service.id === id,
+    message: (id: number) =>
+      (editor?.kind === 'message' && editor.mode === 'edit' && editor.msg.id === id) ||
+      (editor?.kind === 'param' && editor.messageId === id),
+    param: (id: number) => editor?.kind === 'param' && editor.mode === 'edit' && editor.param.id === id,
+  }
 
   return (
-    <>
-      <div className="flex flex-col h-full bg-white">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-4 border-b border-edge">
-          <div className="min-w-0">
-            <p className={sectionLabel}>Arayüz</p>
-            <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-ink truncate">{iface.name}</h2>
-            <div className="mt-2 flex items-center gap-1.5 text-xs">
-              <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compA?.name}</span>
-              <ArrowLeftRight size={12} className="text-ink-mute" />
-              <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compB?.name}</span>
-            </div>
+    <div className="flex flex-col h-full bg-white">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-4 border-b border-edge flex-shrink-0">
+        <div className="min-w-0">
+          <p className={sectionLabel}>Arayüz</p>
+          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-ink truncate">{iface.name}</h2>
+          <div className="mt-2 flex items-center gap-1.5 text-xs">
+            <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compA?.name}</span>
+            <ArrowLeftRight size={12} className="text-ink-mute" />
+            <span className="px-2 py-0.5 rounded-md bg-canvas border border-edge font-medium text-ink">{compB?.name}</span>
           </div>
-          <button onClick={onClose} title="Kapat" className={`${iconBtn} mt-0.5`}>
-            <X size={16} />
-          </button>
         </div>
+        <button onClick={onClose} title="Kapat" className={`${iconBtn} mt-0.5`}>
+          <X size={16} />
+        </button>
+      </div>
 
-        {/* Services list */}
-        <div className="flex-1 p-4 space-y-3">
-          {services.length === 0 && (
-            <p className="text-sm text-ink-soft px-1">
-              Bu arayüzde henüz servis yok. Mesajları gruplamak için bir servis ekle.
-            </p>
-          )}
-          {services.map((svc) => {
-            const collapsed = collapsedServices.has(svc.id)
-            const count = (messages[svc.id] ?? []).length
-            return (
-              <div key={svc.id} className="rounded-xl border border-edge bg-white overflow-hidden">
-                {/* Service header */}
-                <div className={`group flex items-center gap-2 px-3 py-2.5 bg-canvas/70 ${collapsed ? '' : 'border-b border-edge'}`}>
-                  <button
-                    onClick={() => toggleService(svc.id)}
-                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                  >
-                    {collapsed
-                      ? <ChevronRight size={14} className="text-ink-mute flex-shrink-0" />
-                      : <ChevronDown size={14} className="text-ink-mute flex-shrink-0" />}
-                    <Layers size={14} className="text-brand flex-shrink-0" />
-                    <span className="text-sm font-semibold text-ink truncate">{svc.name}</span>
-                    <span className="text-xs text-ink-mute flex-shrink-0">{count} mesaj</span>
-                  </button>
-                  <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+      <div className="flex flex-1 min-h-0">
+        {/* ── Tree ─────────────────────────────────────────────────────────── */}
+        <div className="flex-1 min-w-0 overflow-y-auto">
+          <div className="p-4 space-y-4">
+            {services.length === 0 && (
+              <p className="text-sm text-ink-soft px-1">
+                Bu arayüzde henüz servis yok. Mesajları gruplamak için bir servis ekle.
+              </p>
+            )}
+
+            {services.map((svc) => {
+              const collapsed = collapsedServices.has(svc.id)
+              const svcMsgs = messages[svc.id] ?? []
+              const editingSvc = isEditing.service(svc.id)
+              return (
+                <section
+                  key={svc.id}
+                  className={`rounded-xl border bg-white overflow-hidden shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition-colors
+                    ${editingSvc ? 'border-brand-focus/50 ring-2 ring-brand-focus/15' : 'border-edge'}`}
+                >
+                  {/* Service header */}
+                  <div className={`group flex items-center gap-2.5 pl-2 pr-2.5 py-2.5 bg-brand/[0.035] ${collapsed ? '' : 'border-b border-edge'}`}>
                     <button
-                      onClick={() => { setEditSvcCtx(svc); setEditSvcName(svc.name) }}
-                      title="Servisi düzenle"
-                      className={iconBtn}
+                      onClick={() => toggleService(svc.id)}
+                      className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
                     >
-                      <Pencil size={13} />
+                      {collapsed
+                        ? <ChevronRight size={14} className="text-ink-mute flex-shrink-0" />
+                        : <ChevronDown size={14} className="text-ink-mute flex-shrink-0" />}
+                      <span className="w-7 h-7 rounded-lg bg-brand text-white flex items-center justify-center flex-shrink-0">
+                        <Layers size={14} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.08em] text-brand/60 leading-none">Servis</span>
+                        <span className="block mt-1 text-sm font-semibold text-ink truncate leading-none">{svc.name}</span>
+                      </span>
+                      <span className="ml-1 px-1.5 py-0.5 rounded-md bg-white border border-edge text-[11px] text-ink-mute flex-shrink-0">
+                        {svcMsgs.length} mesaj
+                      </span>
                     </button>
-                    <button onClick={() => handleDeleteService(svc.id)} title="Servisi sil" className={iconBtnDanger}>
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Direction sections */}
-                {!collapsed && (['A_TO_B', 'B_TO_A'] as MessageDirection[]).map((dir, di) => {
-                  const dirMsgs = (messages[svc.id] ?? []).filter((m) => m.direction === dir)
-                  const tone = dir === 'A_TO_B'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                    : 'bg-indigo-50 text-indigo-700 border-indigo-100'
-                  return (
-                    <div key={dir} className={`px-3 pt-3 pb-2.5 ${di === 1 ? 'border-t border-edge/70' : ''}`}>
-                      <div className="flex items-center gap-2 mb-1.5 px-1">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium ${tone}`}>
-                          {dirLabel(dir)}
-                        </span>
-                      </div>
-
-                      {dirMsgs.map((msg) => {
-                        const open = expandedMessages.has(msg.id)
-                        return (
-                          <div key={msg.id}>
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => toggleMessage(msg.id, svc.id)}
-                              onKeyDown={(e) => e.key === 'Enter' && toggleMessage(msg.id, svc.id)}
-                              className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer
-                                         hover:bg-canvas transition-colors text-left group"
-                            >
-                              {open
-                                ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" />
-                                : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
-                              <span className="text-sm font-medium text-ink flex-1 truncate">{msg.name}</span>
-                              <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); setEditMsgCtx({ serviceId: svc.id, msg }); setEditMsgName(msg.name) }}
-                                  title="Mesajı düzenle"
-                                  className={iconBtn}
-                                >
-                                  <Pencil size={12} />
-                                </button>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); handleDeleteMessage(svc.id, msg.id) }}
-                                  title="Mesajı sil"
-                                  className={iconBtnDanger}
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              </div>
-                            </div>
-
-                            {open && (
-                              <div className="ml-[22px] mb-1.5 pl-3 border-l border-edge space-y-0.5">
-                                {(parameters[msg.id] ?? []).map((p) => (
-                                  <div
-                                    key={p.id}
-                                    className="flex items-center justify-between gap-2 px-2 py-1 rounded-md hover:bg-canvas group"
-                                  >
-                                    <div className="flex items-baseline gap-2 min-w-0 font-mono text-xs">
-                                      <span className="text-brand-focus">
-                                        {p.collection_kind === 'list'
-                                          ? `list<${p.type_name}>`
-                                          : p.collection_kind === 'array'
-                                          ? `${p.type_name}[${p.array_size}]`
-                                          : p.type_name}
-                                      </span>
-                                      <span className="text-ink truncate">{p.name}</span>
-                                    </div>
-                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                      <button
-                                        onClick={() => {
-                                          setEditParamCtx({ serviceId: svc.id, messageId: msg.id, param: p })
-                                          setEditParamForm({
-                                            name: p.name,
-                                            type_name: p.type_name,
-                                            collection_kind: p.collection_kind,
-                                            array_size: p.array_size == null ? '' : String(p.array_size),
-                                          })
-                                        }}
-                                        title="Parametreyi düzenle"
-                                        className={iconBtn}
-                                      >
-                                        <Pencil size={11} />
-                                      </button>
-                                      <button
-                                        onClick={() => handleDeleteParameter(svc.id, msg.id, p.id)}
-                                        title="Parametreyi sil"
-                                        className={iconBtnDanger}
-                                      >
-                                        <Trash2 size={11} />
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                                {(parameters[msg.id] ?? []).length === 0 && (
-                                  <p className="px-2 py-1 text-xs text-ink-mute">Parametre yok.</p>
-                                )}
-                                <button
-                                  onClick={() => {
-                                    setAddParamCtx({ serviceId: svc.id, messageId: msg.id })
-                                    setParamForm({ name: '', type_name: 'uint8', collection_kind: null, array_size: '' })
-                                  }}
-                                  className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-ink-mute
-                                             hover:text-brand-focus transition-colors"
-                                >
-                                  <Plus size={11} /> Parametre ekle
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-
+                    <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                       <button
-                        onClick={() => openAddMsg(svc.id, dir)}
-                        className={`${dashedAdd} mt-1.5 h-8 text-xs font-medium`}
+                        onClick={() => openEditor({ kind: 'service', mode: 'edit', service: svc })}
+                        title="Servisi düzenle"
+                        className={iconBtn}
                       >
-                        <Plus size={12} /> Mesaj ekle
+                        <Pencil size={13} />
                       </button>
                     </div>
-                  )
-                })}
+                  </div>
+
+                  {/* Direction groups */}
+                  {!collapsed && DIRECTIONS.map((dir, di) => {
+                    const dirMsgs = svcMsgs.filter((m) => m.direction === dir)
+                    const tone = DIR_TONE[dir]
+                    return (
+                      <div key={dir} className={`px-3 pt-3 pb-3 ${di === 1 ? 'border-t border-edge/70' : ''}`}>
+                        <div className="flex items-center gap-2 mb-2 px-1">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium ${tone.chip}`}>
+                            {dirLabel(dir)}
+                          </span>
+                          <span className="text-[11px] text-ink-mute">{dirMsgs.length}</span>
+                        </div>
+
+                        <DndContext
+                          sensors={sensors}
+                          collisionDetection={closestCenter}
+                          modifiers={[verticalOnly]}
+                          onDragEnd={(e) => handleDragEnd(svc.id, dir, e)}
+                        >
+                          <SortableContext items={dirMsgs.map((m) => m.id)} strategy={verticalListSortingStrategy}>
+                            <div className="space-y-1">
+                              {dirMsgs.map((msg) => (
+                                <SortableMessage
+                                  key={msg.id}
+                                  msg={msg}
+                                  draggable={dirMsgs.length > 1}
+                                  open={expandedMessages.has(msg.id)}
+                                  editing={isEditing.message(msg.id)}
+                                  params={parameters[msg.id]}
+                                  isParamEditing={isEditing.param}
+                                  addingParam={editor?.kind === 'param' && editor.mode === 'add' && editor.messageId === msg.id}
+                                  customTypeNames={customTypeNames}
+                                  onToggle={() => toggleMessage(msg.id)}
+                                  onEdit={() => openEditor({ kind: 'message', mode: 'edit', serviceId: svc.id, msg })}
+                                  onEditParam={(param) => openEditor({ kind: 'param', mode: 'edit', serviceId: svc.id, messageId: msg.id, param })}
+                                  onAddParam={() => openEditor({ kind: 'param', mode: 'add', serviceId: svc.id, messageId: msg.id })}
+                                />
+                              ))}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
+
+                        <button
+                          onClick={() => openAddMessage(svc.id, dir)}
+                          className={`mt-2 w-full h-8 flex items-center justify-center gap-1.5 rounded-lg border border-dashed
+                                      text-xs font-medium transition-colors ${tone.add}`}
+                        >
+                          <Plus size={12} /> Mesaj ekle
+                        </button>
+                      </div>
+                    )
+                  })}
+                </section>
+              )
+            })}
+
+            <button
+              onClick={() => openEditor({ kind: 'service', mode: 'add' })}
+              className={`w-full h-10 flex items-center justify-center gap-1.5 rounded-xl border border-dashed text-sm font-medium transition-colors
+                ${editor?.kind === 'service' && editor.mode === 'add'
+                  ? 'border-brand bg-brand/[0.07] text-brand'
+                  : 'border-brand/30 text-brand bg-brand/[0.025] hover:bg-brand/[0.07] hover:border-brand/50'}`}
+            >
+              <Plus size={14} /> Servis ekle
+            </button>
+          </div>
+        </div>
+
+        {/* ── Inspector ────────────────────────────────────────────────────── */}
+        <aside className="w-[320px] flex-shrink-0 border-l border-edge bg-canvas/50 overflow-y-auto">
+          {editor ? (
+            <Inspector
+              key={editorKey}
+              editor={editor}
+              form={form}
+              setForm={setForm}
+              valid={formValid}
+              flash={flash}
+              services={services}
+              messages={messages}
+              dirLabel={dirLabel}
+              customTypeNames={customTypeNames}
+              onSubmit={handleSubmit}
+              onDelete={handleDelete}
+              onClose={closeEditor}
+            />
+          ) : (
+            <InspectorEmpty stats={stats} />
+          )}
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Sortable message row
+// ---------------------------------------------------------------------------
+
+interface SortableMessageProps {
+  msg: Message
+  draggable: boolean
+  open: boolean
+  editing: boolean
+  params: Parameter[] | undefined
+  isParamEditing: (id: number) => boolean
+  addingParam: boolean
+  customTypeNames: string[]
+  onToggle: () => void
+  onEdit: () => void
+  onEditParam: (p: Parameter) => void
+  onAddParam: () => void
+}
+
+function SortableMessage({
+  msg, draggable, open, editing, params, isParamEditing, addingParam, customTypeNames,
+  onToggle, onEdit, onEditParam, onAddParam,
+}: SortableMessageProps) {
+  const {
+    attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging,
+  } = useSortable({ id: msg.id, disabled: !draggable })
+
+  const style: CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+    zIndex: isDragging ? 10 : undefined,
+    position: 'relative',
+  }
+  const tone = DIR_TONE[msg.direction]
+  const DirIcon = msg.direction === 'A_TO_B' ? ArrowRight : ArrowLeft
+  const paramCount = params?.length
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`rounded-lg border transition-[box-shadow,background-color,border-color] duration-150
+        ${isDragging
+          ? 'bg-white border-brand-focus/40 shadow-[0_12px_28px_-10px_rgba(30,27,75,0.35)] ring-2 ring-brand-focus/20'
+          : editing
+          ? 'bg-brand-focus/[0.04] border-brand-focus/40'
+          : open
+          ? 'bg-white border-edge shadow-[0_1px_2px_rgba(16,24,40,0.05)]'
+          : 'bg-white border-transparent hover:border-edge'}`}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onToggle}
+        onDoubleClick={onEdit}
+        onKeyDown={(e) => e.key === 'Enter' && onToggle()}
+        className="group flex items-center gap-1.5 pl-0.5 pr-1.5 py-1.5 cursor-pointer text-left select-none"
+      >
+        <button
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          onClick={(e) => e.stopPropagation()}
+          title={draggable ? 'Sürükleyerek sırala' : undefined}
+          className={`p-0.5 rounded text-ink-mute/70 transition
+            ${draggable
+              ? `cursor-grab active:cursor-grabbing hover:text-ink hover:bg-canvas ${isDragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`
+              : 'opacity-0 pointer-events-none'}`}
+        >
+          <GripVertical size={14} />
+        </button>
+        {open
+          ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" />
+          : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
+        <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${tone.tile}`}>
+          <DirIcon size={12} />
+        </span>
+        <span className="text-sm font-medium text-ink flex-1 truncate">{msg.name}</span>
+        {paramCount !== undefined && (
+          <span className="text-[11px] text-ink-mute flex-shrink-0">
+            {paramCount === 0 ? 'parametresiz' : `${paramCount} parametre`}
+          </span>
+        )}
+        <button
+          onClick={(e) => { e.stopPropagation(); onEdit() }}
+          title="Mesajı düzenle"
+          className={`${iconBtn} opacity-0 group-hover:opacity-100 ${editing ? 'opacity-100 text-brand-focus' : ''}`}
+        >
+          <Pencil size={12} />
+        </button>
+      </div>
+
+      {open && (
+        <div className="mx-2 mb-2 ml-[46px] rounded-md bg-canvas/80 border border-edge/70 p-1">
+          {(params ?? []).map((p, i) => {
+            const custom = customTypeNames.includes(p.type_name)
+            const editingP = isParamEditing(p.id)
+            return (
+              <div
+                key={p.id}
+                onDoubleClick={() => onEditParam(p)}
+                className={`group flex items-center gap-2 px-2 py-1 rounded transition-colors
+                  ${editingP ? 'bg-white ring-1 ring-brand-focus/40' : 'hover:bg-white'}`}
+              >
+                <span className="w-4 text-right font-mono text-[10px] text-ink-mute/70 flex-shrink-0">{i + 1}</span>
+                <span className="font-mono text-xs text-ink truncate flex-1">{p.name}</span>
+                <span
+                  className={`px-1.5 py-px rounded font-mono text-[11px] flex-shrink-0
+                    ${custom ? 'bg-violet-50 text-violet-700' : 'bg-white text-ink-soft border border-edge'}`}
+                >
+                  {typeLabel(p)}
+                </span>
+                <button
+                  onClick={() => onEditParam(p)}
+                  title="Parametreyi düzenle"
+                  className={`${iconBtn} opacity-0 group-hover:opacity-100 ${editingP ? 'opacity-100 text-brand-focus' : ''}`}
+                >
+                  <Pencil size={11} />
+                </button>
               </div>
             )
           })}
-
+          {params && params.length === 0 && (
+            <p className="px-2 py-1 text-xs text-ink-mute">Parametre yok.</p>
+          )}
           <button
-            onClick={() => { setAddSvcOpen(true); setSvcName('') }}
-            className={`${dashedAdd} h-10 text-sm font-medium`}
+            onClick={onAddParam}
+            className={`mt-0.5 flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors
+              ${addingParam ? 'text-brand-focus bg-white' : 'text-ink-mute hover:text-brand-focus hover:bg-white'}`}
           >
-            <Plus size={14} /> Servis ekle
+            <Plus size={11} /> Parametre ekle
           </button>
         </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Inspector
+// ---------------------------------------------------------------------------
+
+interface InspectorProps {
+  editor: Editor
+  form: Form
+  setForm: (updater: (f: Form) => Form) => void
+  valid: boolean
+  flash: string
+  services: Service[]
+  messages: Record<number, Message[]>
+  dirLabel: (d: MessageDirection) => string
+  customTypeNames: string[]
+  onSubmit: () => void
+  onDelete: () => void
+  onClose: () => void
+}
+
+function Inspector({
+  editor, form, setForm, valid, flash, services, messages, dirLabel, customTypeNames,
+  onSubmit, onDelete, onClose,
+}: InspectorProps) {
+  const nameRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { nameRef.current?.focus() }, [])
+
+  const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }))
+
+  const svcName = editor.kind === 'service'
+    ? undefined
+    : services.find((s) => s.id === editor.serviceId)?.name
+  const msgName = editor.kind === 'param'
+    ? (messages[editor.serviceId] ?? []).find((m) => m.id === editor.messageId)?.name
+    : undefined
+
+  const noun = editor.kind === 'service' ? 'Servis' : editor.kind === 'message' ? 'Mesaj' : 'Parametre'
+  const accusative = editor.kind === 'service' ? 'Servisi' : editor.kind === 'message' ? 'Mesajı' : 'Parametreyi'
+  const title = editor.mode === 'add' ? `${noun} ekle` : `${accusative} düzenle`
+  const Icon = editor.kind === 'service' ? Layers : editor.kind === 'message' ? ArrowLeftRight : Braces
+  const iconTone = editor.kind === 'service'
+    ? 'bg-brand text-white'
+    : editor.kind === 'message'
+    ? DIR_TONE[form.direction].tile
+    : 'bg-violet-50 text-violet-600'
+
+  const placeholder = editor.kind === 'service' ? 'Örn. MotionService' : editor.kind === 'message' ? 'Örn. setVelocity' : 'Örn. linear'
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Escape') onClose()
+  }
+
+  let crumbs: ReactNode = null
+  if (svcName) {
+    crumbs = (
+      <p className="mt-1 text-xs text-ink-mute truncate">
+        {svcName}{msgName && <> <span className="text-ink-mute/60">›</span> {msgName}</>}
+      </p>
+    )
+  }
+
+  return (
+    <div className="p-4" onKeyDown={onKeyDown}>
+      <div className="flex items-start gap-3">
+        <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${iconTone}`}>
+          <Icon size={15} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold text-ink">{title}</h3>
+          {crumbs}
+        </div>
+        <button onClick={onClose} title="Kapat (Esc)" className={iconBtn}>
+          <X size={15} />
+        </button>
       </div>
 
-      {/* Add Service Modal */}
-      <Modal tone="light" open={addSvcOpen} onClose={() => setAddSvcOpen(false)} title="Servis ekle">
-        <div className="space-y-5">
-          <div>
-            <label className={labelCls}>Servis adı</label>
-            <input
-              autoFocus
-              placeholder="Örn. MotionService"
-              value={svcName}
-              onChange={(e) => setSvcName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAddService()}
-              className={inputCls}
-            />
-          </div>
-          {modalActions(() => setAddSvcOpen(false), handleAddService, 'Ekle')}
+      <form
+        className="mt-5 space-y-4"
+        onSubmit={(e) => { e.preventDefault(); onSubmit() }}
+      >
+        <div>
+          <label className={labelCls}>{noun} adı</label>
+          <input
+            ref={nameRef}
+            placeholder={placeholder}
+            value={form.name}
+            onChange={(e) => set({ name: e.target.value })}
+            className={`${inputCls} bg-white`}
+          />
         </div>
-      </Modal>
 
-      <Modal tone="light" open={!!editSvcCtx} onClose={() => { setEditSvcCtx(null); setEditSvcName('') }} title="Servisi düzenle">
-        <div className="space-y-5">
+        {editor.kind === 'message' && (
           <div>
-            <label className={labelCls}>Servis adı</label>
-            <input
-              autoFocus
-              value={editSvcName}
-              onChange={(e) => setEditSvcName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleEditService()}
-              className={inputCls}
-            />
+            <label className={labelCls}>Yön</label>
+            <div className={`${segmentGroup} bg-white`}>
+              {DIRECTIONS.map((d) => (
+                <button key={d} type="button" onClick={() => set({ direction: d })} className={`${segment(form.direction === d)} truncate px-2`}>
+                  {dirLabel(d)}
+                </button>
+              ))}
+            </div>
           </div>
-          {modalActions(() => { setEditSvcCtx(null); setEditSvcName('') }, handleEditService, 'Kaydet')}
-        </div>
-      </Modal>
+        )}
 
-      {/* Add Message Modal */}
-      <Modal tone="light" open={!!addMsgCtx} onClose={() => setAddMsgCtx(null)} title="Mesaj ekle">
-        <div className="space-y-5">
-          {addMsgCtx && (
-            <p className="text-sm text-ink-soft -mt-2">
-              Yön: <span className="font-medium text-ink">{dirLabel(addMsgCtx.direction)}</span>
+        {editor.kind === 'param' && (
+          <>
+            <div>
+              <label className={labelCls}>Tip</label>
+              <select value={form.type_name} onChange={(e) => set({ type_name: e.target.value })} className={`${inputCls} bg-white`}>
+                <optgroup label="Primitifler">
+                  {PRIMITIVES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </optgroup>
+                {customTypeNames.length > 0 && (
+                  <optgroup label="Kullanıcı tanımlı">
+                    {customTypeNames.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Koleksiyon</label>
+              <div className={`${segmentGroup} bg-white`}>
+                {(['scalar', 'list', 'array'] as const).map((kind) => {
+                  const v = kind === 'scalar' ? null : kind
+                  return (
+                    <button key={kind} type="button" onClick={() => set({ collection_kind: v, array_size: '' })} className={segment(form.collection_kind === v)}>
+                      {kind === 'scalar' ? 'Tekil' : kind === 'list' ? 'Liste' : 'Dizi'}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            {form.collection_kind === 'array' && (
+              <div>
+                <label className={labelCls}>Boyut</label>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="Örn. 8"
+                  value={form.array_size}
+                  onChange={(e) => set({ array_size: e.target.value })}
+                  className={`${inputCls} bg-white`}
+                />
+              </div>
+            )}
+            <p className="text-xs text-ink-mute">
+              Önizleme: <span className="font-mono text-ink-soft">{typeLabel({ ...form, array_size: form.array_size ? parseInt(form.array_size) : null })} {form.name || '…'}</span>
             </p>
-          )}
-          <div>
-            <label className={labelCls}>Mesaj adı</label>
-            <input
-              autoFocus
-              placeholder="Örn. setVelocity"
-              value={msgName}
-              onChange={(e) => setMsgName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAddMessage()}
-              className={inputCls}
-            />
-          </div>
-          {modalActions(() => setAddMsgCtx(null), handleAddMessage, 'Ekle')}
-        </div>
-      </Modal>
+          </>
+        )}
 
-      {/* Add Parameter Modal */}
-      <Modal tone="light" open={!!addParamCtx} onClose={() => setAddParamCtx(null)} title="Parametre ekle">
-        <div className="space-y-4">
-          <div>
-            <label className={labelCls}>Parametre adı</label>
-            <input
-              autoFocus
-              placeholder="Örn. linear"
-              value={paramForm.name}
-              onChange={(e) => setParamForm({ ...paramForm, name: e.target.value })}
-              onKeyDown={(e) => e.key === 'Enter' && handleAddParameter()}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Tip</label>
-            {typeSelect(paramForm.type_name, (v) => setParamForm({ ...paramForm, type_name: v }))}
-          </div>
-          <div>
-            <label className={labelCls}>Koleksiyon</label>
-            {collectionPicker(paramForm.collection_kind, (v) => setParamForm({ ...paramForm, collection_kind: v, array_size: '' }))}
-          </div>
-          {paramForm.collection_kind === 'array' && (
-            <div>
-              <label className={labelCls}>Boyut</label>
-              <input
-                type="number"
-                min="1"
-                placeholder="Örn. 8"
-                value={paramForm.array_size}
-                onChange={(e) => setParamForm({ ...paramForm, array_size: e.target.value })}
-                className={inputCls}
-              />
-            </div>
-          )}
-          {modalActions(() => setAddParamCtx(null), handleAddParameter, 'Ekle')}
-        </div>
-      </Modal>
+        {flash && (
+          <p className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded-md px-2.5 py-1.5">
+            {flash} — bir sonrakini yazabilirsin.
+          </p>
+        )}
 
-      {/* Edit Message Modal */}
-      <Modal tone="light" open={editMsgCtx !== null} onClose={() => setEditMsgCtx(null)} title="Mesajı düzenle">
-        <div className="space-y-5">
-          <div>
-            <label className={labelCls}>Mesaj adı</label>
-            <input
-              autoFocus
-              value={editMsgName}
-              onChange={(e) => setEditMsgName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleEditMessage()}
-              className={inputCls}
-            />
-          </div>
-          {modalActions(() => setEditMsgCtx(null), handleEditMessage, 'Kaydet')}
+        <div className="flex items-center gap-2 pt-1">
+          <button type="submit" disabled={!valid} className={btnPrimary}>
+            {editor.mode === 'add' ? 'Ekle' : 'Kaydet'}
+          </button>
+          <button type="button" onClick={onClose} className={btnGhost}>
+            {editor.mode === 'add' && flash ? 'Bitti' : 'İptal'}
+          </button>
         </div>
-      </Modal>
+      </form>
 
-      {/* Edit Parameter Modal */}
-      <Modal tone="light" open={editParamCtx !== null} onClose={() => setEditParamCtx(null)} title="Parametreyi düzenle">
-        <div className="space-y-4">
-          <div>
-            <label className={labelCls}>Parametre adı</label>
-            <input
-              autoFocus
-              value={editParamForm.name}
-              onChange={(e) => setEditParamForm({ ...editParamForm, name: e.target.value })}
-              onKeyDown={(e) => e.key === 'Enter' && handleEditParameter()}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Tip</label>
-            {typeSelect(editParamForm.type_name, (v) => setEditParamForm({ ...editParamForm, type_name: v }))}
-          </div>
-          <div>
-            <label className={labelCls}>Koleksiyon</label>
-            {collectionPicker(editParamForm.collection_kind, (v) => setEditParamForm({ ...editParamForm, collection_kind: v, array_size: '' }))}
-          </div>
-          {editParamForm.collection_kind === 'array' && (
-            <div>
-              <label className={labelCls}>Boyut</label>
-              <input
-                type="number"
-                min="1"
-                placeholder="Örn. 8"
-                value={editParamForm.array_size}
-                onChange={(e) => setEditParamForm({ ...editParamForm, array_size: e.target.value })}
-                className={inputCls}
-              />
-            </div>
+      {editor.mode === 'edit' && (
+        <div className="mt-6 pt-4 border-t border-edge">
+          <button
+            onClick={onDelete}
+            className={`${iconBtnDanger} inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium`}
+          >
+            <Trash2 size={13} /> {accusative} sil
+          </button>
+          {editor.kind === 'service' && (
+            <p className="mt-1 px-2 text-[11px] text-ink-mute">Servisin tüm mesajları da silinir.</p>
           )}
-          {modalActions(() => setEditParamCtx(null), handleEditParameter, 'Kaydet')}
         </div>
-      </Modal>
-    </>
+      )}
+    </div>
+  )
+}
+
+function InspectorEmpty({ stats }: { stats: { services: number; aToB: number; bToA: number; params: number } }) {
+  const cells = [
+    { label: 'Servis', value: stats.services },
+    { label: 'Mesaj', value: stats.aToB + stats.bToA },
+    { label: 'Parametre', value: stats.params },
+  ]
+  return (
+    <div className="p-4">
+      <p className={sectionLabel}>Özet</p>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {cells.map((c) => (
+          <div key={c.label} className="rounded-lg bg-white border border-edge px-2.5 py-2">
+            <p className="text-[11px] text-ink-mute">{c.label}</p>
+            <p className="text-lg font-semibold text-ink leading-tight">{c.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-6 flex flex-col items-center text-center px-2">
+        <span className="w-10 h-10 rounded-xl bg-white border border-edge text-brand flex items-center justify-center">
+          <MousePointerClick size={17} />
+        </span>
+        <p className="mt-3 text-sm font-medium text-ink">Düzenlemek için bir öğe seç</p>
+        <p className="mt-1 text-xs leading-5 text-ink-soft">
+          Kalem ikonuna ya da öğeye çift tıkla; ayrıntılar burada açılır.
+          Mesajları <GripVertical size={11} className="inline -mt-0.5" /> tutamacından sürükleyerek sıralayabilirsin.
+        </p>
+      </div>
+    </div>
   )
 }

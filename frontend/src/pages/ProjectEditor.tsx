@@ -233,7 +233,7 @@ export default function ProjectEditor() {
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-hidden">
             {selectedInterface ? (
               <RightPanel
                 projectId={pid}
