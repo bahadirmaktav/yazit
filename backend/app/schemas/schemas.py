@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Optional
 from pydantic import BaseModel
 
-from app.models.models import CustomTypeKind, MessageDirection
+from app.models.models import CustomTypeKind, MessageDirection, ScenarioKind
 
 
 # ---------------------------------------------------------------------------
@@ -232,5 +232,47 @@ class CustomTypeOut(BaseModel):
     kind: CustomTypeKind
     base_type: Optional[str] = None
     fields: List[TypeFieldOut] = []
+
+    model_config = {"from_attributes": True}
+
+
+# ---------------------------------------------------------------------------
+# Test scenarios
+# ---------------------------------------------------------------------------
+
+class TestScenarioCreate(BaseModel):
+    kind: ScenarioKind
+    name: str
+    component_id: Optional[int] = None   # COMPONENT için zorunlu
+    steps: List[Any] = []
+
+
+class TestScenarioUpdate(BaseModel):
+    name: Optional[str] = None
+    steps: Optional[List[Any]] = None
+
+
+class TestScenarioOut(BaseModel):
+    id: int
+    project_id: int
+    kind: ScenarioKind
+    component_id: Optional[int]
+    name: str
+    steps: List[Any]
+
+
+class ScenarioEntryCreate(BaseModel):
+    scenario_id: int
+
+
+class ScenarioEntryReorder(BaseModel):
+    ids: List[int]
+
+
+class ScenarioEntryOut(BaseModel):
+    id: int
+    component_id: int
+    scenario_id: int
+    order: int
 
     model_config = {"from_attributes": True}

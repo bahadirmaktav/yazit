@@ -3,7 +3,9 @@ from sqlalchemy import inspect, text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
-from app.routers import auth, codegen, components, interfaces, messages, parameters, projects, services, types
+from app.routers import (
+    auth, codegen, components, interfaces, messages, parameters, projects, scenarios, services, types,
+)
 
 # Tabloları oluştur (SQLite — migration gerekmez)
 Base.metadata.create_all(bind=engine)
@@ -40,6 +42,7 @@ app.include_router(messages.router)
 app.include_router(parameters.router)
 app.include_router(types.router)
 app.include_router(codegen.router)
+app.include_router(scenarios.router)
 
 
 @app.get("/health")

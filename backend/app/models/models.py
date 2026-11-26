@@ -1,7 +1,7 @@
 import enum
 
 from sqlalchemy import (
-    Boolean, Column, Enum, ForeignKey, Integer, String, UniqueConstraint
+    Boolean, Column, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 
@@ -26,6 +26,11 @@ class CustomTypeKind(str, enum.Enum):
     STRUCT    = "STRUCT"
     ENUM      = "ENUM"
     BITFIELD  = "BITFIELD"
+
+
+class ScenarioKind(str, enum.Enum):
+    SYSTEM    = "SYSTEM"     # proje geneli mesaj akışı (Gönderen → Alıcı)
+    COMPONENT = "COMPONENT"  # tek bileşenin gözünden IN/OUT adımları
 
 
 # ---------------------------------------------------------------------------
@@ -63,6 +68,8 @@ class Project(Base):
                                 cascade="all, delete-orphan")
     custom_types = relationship("CustomType", back_populates="project",
                                 cascade="all, delete-orphan")
+    test_scenarios = relationship("TestScenario", back_populates="project",
+                                  cascade="all, delete-orphan")
 
 
 class ProjectMembership(Base):
@@ -92,6 +99,10 @@ class Component(Base):
     # bileşenin genel rolü yok — rol Interface'e bağlı Service'de tanımlanır.
 
     project = relationship("Project", back_populates="components")
+    owned_scenarios  = relationship("TestScenario", back_populates="component",
+                                    cascade="all, delete-orphan")
+    scenario_entries = relationship("ComponentScenarioEntry", back_populates="component",
+                                    cascade="all, delete-orphan")
 
 
 # ---------------------------------------------------------------------------
@@ -219,3 +230,40 @@ class TypeField(Base):
     bit_width       = Column(Integer, nullable=True)
 
     custom_type = relationship("CustomType", back_populates="fields")
+
+
+# ---------------------------------------------------------------------------
+# Test senaryoları
+# ---------------------------------------------------------------------------
+
+class TestScenario(Base):
+    __tablename__ = "test_scenarios"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    project_id   = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    kind         = Column(Enum(ScenarioKind), nullable=False)
+    # Yalnızca COMPONENT senaryolarında dolu (senaryonun sahibi bileşen)
+    component_id = Column(Integer, ForeignKey("components.id"), nullable=True)
+    name         = Column(String, nullable=False)
+    # Adımların JSON listesi; koşum durumu saklanmaz
+    steps        = Column(Text, nullable=False, default="[]")
+
+    project   = relationship("Project",   back_populates="test_scenarios")
+    component = relationship("Component", back_populates="owned_scenarios")
+    entries   = relationship("ComponentScenarioEntry", back_populates="scenario",
+                             cascade="all, delete-orphan")
+
+
+class ComponentScenarioEntry(Base):
+    """Bir bileşen kartındaki senaryo listesi: kendi senaryoları + bağlı sistem senaryoları."""
+    __tablename__ = "component_scenario_entries"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    component_id = Column(Integer, ForeignKey("components.id"), nullable=False)
+    scenario_id  = Column(Integer, ForeignKey("test_scenarios.id"), nullable=False)
+    order        = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (UniqueConstraint("component_id", "scenario_id"),)
+
+    component = relationship("Component",    back_populates="scenario_entries")
+    scenario  = relationship("TestScenario", back_populates="entries")
