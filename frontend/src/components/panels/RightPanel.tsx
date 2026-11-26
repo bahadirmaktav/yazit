@@ -371,7 +371,6 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
                           <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium ${tone.chip}`}>
                             {dirLabel(dir)}
                           </span>
-                          <span className="text-[11px] text-ink-mute">{dirMsgs.length}</span>
                         </div>
 
                         <DndContext
@@ -506,7 +505,6 @@ function SortableMessage({
         role="button"
         tabIndex={0}
         onClick={onToggle}
-        onDoubleClick={onEdit}
         onKeyDown={(e) => e.key === 'Enter' && onToggle()}
         className="group flex items-center gap-1.5 pl-0.5 pr-1.5 py-1.5 cursor-pointer text-left select-none"
       >
@@ -548,7 +546,6 @@ function SortableMessage({
             return (
               <div
                 key={p.id}
-                onDoubleClick={() => onEditParam(p)}
                 className={`group flex items-center justify-between gap-2 px-2 py-1 rounded-md transition-colors
                   ${editingP ? 'bg-brand-focus/[0.06] ring-1 ring-brand-focus/40' : 'hover:bg-canvas'}`}
               >
@@ -788,7 +785,7 @@ function InspectorEmpty({ stats }: { stats: { services: number; aToB: number; bT
         </span>
         <p className="mt-3 text-sm font-medium text-ink">Düzenlemek için bir öğe seç</p>
         <p className="mt-1 text-xs leading-5 text-ink-soft">
-          Kalem ikonuna ya da öğeye çift tıkla; ayrıntılar burada açılır.
+          Kalem ikonuna tıkla; ayrıntılar burada açılır.
           Mesajları <GripVertical size={11} className="inline -mt-0.5" /> tutamacından sürükleyerek sıralayabilirsin.
         </p>
       </div>

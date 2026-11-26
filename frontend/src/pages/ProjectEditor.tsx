@@ -51,8 +51,8 @@ export default function ProjectEditor() {
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
 
   // Panel boyutları
-  const [rightWidth, setRightWidth]       = useState(500)
-  const [bottomHeight, setBottomHeight]   = useState(130)
+  const [rightWidth, setRightWidth]       = useState(MAX_RIGHT_WIDTH)
+  const [bottomHeight, setBottomHeight]   = useState(MAX_BOTTOM_HEIGHT)
 
   // Resize drag state
   const isResizingH = useRef(false)
