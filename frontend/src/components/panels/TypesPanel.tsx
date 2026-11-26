@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Braces, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Braces, ChevronDown, ChevronRight, ChevronUp, Maximize2, Minimize2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { typesApi } from '../../api/client'
 import type { CustomType, CustomTypeKind } from '../../api/types'
 import Modal from '../ui/Modal'
@@ -14,9 +14,17 @@ interface Props {
   projectId: number
   types: CustomType[]
   onChanged: () => void
+  /** normal: yeniden boyutlanabilir · min: yalnızca başlık · max: sol sütunun tamamı */
+  mode: TypesPanelMode
+  onModeChange: (mode: TypesPanelMode) => void
 }
 
+export type TypesPanelMode = 'normal' | 'min' | 'max'
+
 const MIN_TYPES_H = 80
+
+const panelCtrl =
+  'w-7 h-7 rounded-md flex items-center justify-center text-violet-700/70 hover:text-violet-700 hover:bg-violet-500/10 transition-colors'
 const MAX_TYPES_H = 440
 
 const ENUM_BASE_TYPES = ['uint8', 'uint16', 'uint32', 'uint64', 'int8', 'int16', 'int32', 'int64']
@@ -29,7 +37,7 @@ const PRIMITIVES = [
   'float','double','bool','string',
 ]
 
-export default function TypesPanel({ projectId, types, onChanged }: Props) {
+export default function TypesPanel({ projectId, types, onChanged, mode, onModeChange }: Props) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [contentHeight, setContentHeight] = useState(180)
   const isResizing = useRef(false)
@@ -285,16 +293,17 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
 
   return (
     <>
-      <div className="flex-shrink-0 bg-white">
-        <div className="relative h-px bg-edge group">
+      <div className={`bg-white ${mode === 'max' ? 'flex-1 min-h-0 flex flex-col' : 'flex-shrink-0'}`}>
+        <div className="relative h-px bg-edge group flex-shrink-0">
           <div
-            onMouseDown={startResize}
+            onMouseDown={mode === 'normal' ? startResize : undefined}
+            hidden={mode !== 'normal'}
             className="absolute inset-x-0 -top-1 -bottom-1 z-20 cursor-row-resize
                        group-hover:bg-brand-focus/30 transition-colors"
           />
         </div>
         {/* Header */}
-        <div className={`flex items-center justify-between px-5 h-12 ${PANEL_TONE.violet.head}`}>
+        <div className={`flex items-center gap-2 px-5 pr-3 h-12 flex-shrink-0 ${PANEL_TONE.violet.head}`}>
           <h4 className="flex items-center gap-2.5">
             <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Braces size={13} /></span>
             <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>
@@ -303,15 +312,38 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
           </h4>
           <button
             onClick={() => { setAddTypeOpen(true); setTypeForm({ name: '', kind: 'STRUCT', base_type: 'uint8' }) }}
-            className="flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-violet-700
+            className="ml-auto flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-violet-700
                        bg-white border border-violet-500/20 hover:bg-violet-50 transition-colors"
           >
             <Plus size={12} /> Tip ekle
           </button>
+          <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l border-violet-500/15">
+            {mode === 'min' ? (
+              <button onClick={() => onModeChange('normal')} title="Geri yükle" className={panelCtrl}>
+                <ChevronUp size={15} />
+              </button>
+            ) : (
+              <button onClick={() => onModeChange('min')} title="Küçült" className={panelCtrl}>
+                <ChevronDown size={15} />
+              </button>
+            )}
+            {mode === 'max' ? (
+              <button onClick={() => onModeChange('normal')} title="Geri yükle" className={panelCtrl}>
+                <Minimize2 size={13} />
+              </button>
+            ) : (
+              <button onClick={() => onModeChange('max')} title="Büyüt" className={panelCtrl}>
+                <Maximize2 size={13} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Two-column content */}
-        <div style={{ height: contentHeight }} className="flex overflow-hidden">
+        <div
+          style={mode === 'normal' ? { height: contentHeight } : undefined}
+          className={`flex overflow-hidden ${mode === 'max' ? 'flex-1 min-h-0' : ''} ${mode === 'min' ? 'hidden' : ''}`}
+        >
           {/* Left: Custom types */}
           <div className="flex-1 overflow-y-auto p-3 space-y-1.5 min-w-0">
             {types.length === 0 && (

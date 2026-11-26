@@ -19,6 +19,7 @@ import CodePreviewPanel from '../components/panels/CodePreviewPanel'
 import RightPanel from '../components/panels/RightPanel'
 import TestToolPanel from '../components/panels/TestToolPanel'
 import TypesPanel from '../components/panels/TypesPanel'
+import type { TypesPanelMode } from '../components/panels/TypesPanel'
 import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
 import {
@@ -50,6 +51,11 @@ export default function ProjectEditor() {
   const [customTypes, setCustomTypes]     = useState<CustomType[]>([])
   const [projectName, setProjectName] = useState('Proje')
   const [selectedInterface, setSelectedInterface] = useState<Interface | null>(null)
+  const [typesMode, setTypesMode] = useState<TypesPanelMode>('normal')
+  // Arayüz seçilince tipler paneli tüm sütunu kaplıyorsa geri al, düzenleme alanı görünsün
+  useEffect(() => {
+    if (selectedInterface) setTypesMode((m) => (m === 'max' ? 'normal' : m))
+  }, [selectedInterface])
 
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
@@ -237,7 +243,7 @@ export default function ProjectEditor() {
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div className={`flex-1 min-h-0 overflow-hidden ${typesMode === 'max' ? 'hidden' : ''}`}>
             {selectedInterface ? (
               <RightPanel
                 projectId={pid}
@@ -265,7 +271,13 @@ export default function ProjectEditor() {
               </div>
             )}
           </div>
-          <TypesPanel projectId={pid} types={customTypes} onChanged={loadAll} />
+          <TypesPanel
+            projectId={pid}
+            types={customTypes}
+            onChanged={loadAll}
+            mode={typesMode}
+            onModeChange={setTypesMode}
+          />
         </div>
 
         {/* Yatay resize handle */}
