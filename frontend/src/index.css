@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: #1e1e2e;
+  color: #e2e8f0;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+/* React Flow özelleştirmeleri */
+.react-flow__edge-path {
+  stroke: #6366f1;
+  stroke-width: 2;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: #a5b4fc;
+  stroke-width: 3;
+}
+
+.react-flow__controls {
+  background: #2a2a3e;
+  border: 1px solid #3a3a5c;
+  border-radius: 8px;
+}
+
+.react-flow__controls-button {
+  background: #2a2a3e;
+  border-bottom-color: #3a3a5c;
+  fill: #e2e8f0;
+}
+
+.react-flow__controls-button:hover {
+  background: #3a3a5c;
+}
+
+.react-flow__minimap {
+  background: #2a2a3e;
+  border: 1px solid #3a3a5c;
+  border-radius: 8px;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #3a3a5c; border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: #5555a0; }

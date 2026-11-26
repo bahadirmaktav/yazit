@@ -1,0 +1,90 @@
+import { memo } from 'react'
+import {
+  BaseEdge,
+  EdgeLabelRenderer,
+  EdgeProps,
+  getBezierPath,
+  Position,
+  useStore,
+} from 'reactflow'
+
+export interface InterfaceEdgeData {
+  label: string
+}
+
+function bestEndpoints(
+  sPos: { x: number; y: number }, sW: number, sH: number,
+  tPos: { x: number; y: number }, tW: number, tH: number,
+) {
+  const sCX = sPos.x + sW / 2
+  const sCY = sPos.y + sH / 2
+  const tCX = tPos.x + tW / 2
+  const tCY = tPos.y + tH / 2
+  const dx = tCX - sCX
+  const dy = tCY - sCY
+
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    if (dx >= 0) {
+      return {
+        sourceX: sPos.x + sW, sourceY: sCY, sourcePosition: Position.Right,
+        targetX: tPos.x,      targetY: tCY, targetPosition: Position.Left,
+      }
+    }
+    return {
+      sourceX: sPos.x, sourceY: sCY, sourcePosition: Position.Left,
+      targetX: tPos.x + tW, targetY: tCY, targetPosition: Position.Right,
+    }
+  }
+  if (dy >= 0) {
+    return {
+      sourceX: sCX, sourceY: sPos.y + sH, sourcePosition: Position.Bottom,
+      targetX: tCX, targetY: tPos.y,      targetPosition: Position.Top,
+    }
+  }
+  return {
+    sourceX: sCX, sourceY: sPos.y,      sourcePosition: Position.Top,
+    targetX: tCX, targetY: tPos.y + tH, targetPosition: Position.Bottom,
+  }
+}
+
+function InterfaceEdge({ id, source, target, data, selected }: EdgeProps<InterfaceEdgeData>) {
+  const sourceNode = useStore((s) => s.nodeInternals.get(source))
+  const targetNode = useStore((s) => s.nodeInternals.get(target))
+
+  if (!sourceNode || !targetNode) return null
+
+  const sPos = sourceNode.positionAbsolute ?? sourceNode.position
+  const tPos = targetNode.positionAbsolute ?? targetNode.position
+
+  const ep = bestEndpoints(
+    sPos, sourceNode.width ?? 140, sourceNode.height ?? 50,
+    tPos, targetNode.width ?? 140, targetNode.height ?? 50,
+  )
+
+  const [edgePath, labelX, labelY] = getBezierPath(ep)
+
+  return (
+    <>
+      <BaseEdge id={id} path={edgePath} />
+      <EdgeLabelRenderer>
+        <div
+          style={{ transform: `translate(-50%,-50%) translate(${labelX}px,${labelY}px)` }}
+          className="absolute pointer-events-all nopan"
+        >
+          <div
+            className={`
+              px-2 py-0.5 rounded-md text-xs font-medium select-none transition-colors
+              ${selected
+                ? 'bg-primary text-white'
+                : 'bg-surface-raised border border-surface-border text-slate-300'}
+            `}
+          >
+            {data?.label}
+          </div>
+        </div>
+      </EdgeLabelRenderer>
+    </>
+  )
+}
+
+export default memo(InterfaceEdge)

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "idl-test-scenarios",
+  "component": {
+    "id": 0,
+    "name": "Controller"
+  },
+  "exportedAt": "2026-05-09T12:00:00.000Z",
+  "scenarios": [
+    {
+      "name": "controller-in-first-flow",
+      "steps": [
+        {
+          "title": "Motion/Robot/ReportSensorIds",
+          "direction": "IN",
+          "params": [
+            {
+              "id": 10,
+              "name": "sensor_ids",
+              "typeName": "uint8",
+              "collectionKind": "array",
+              "node": {
+                "kind": "array",
+                "typeName": "uint8",
+                "expanded": false,
+                "items": [
+                  { "kind": "primitive", "typeName": "uint8", "value": "11" },
+                  { "kind": "primitive", "typeName": "uint8", "value": "22" },
+                  { "kind": "primitive", "typeName": "uint8", "value": "33" },
+                  { "kind": "primitive", "typeName": "uint8", "value": "44" }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "title": "Motion/Robot/SetVelocity",
+          "direction": "OUT",
+          "params": [
+            {
+              "id": 1,
+              "name": "vx",
+              "typeName": "float",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "float", "value": "1.0" }
+            },
+            {
+              "id": 2,
+              "name": "vy",
+              "typeName": "float",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "float", "value": "0.0" }
+            }
+          ]
+        },
+        {
+          "title": "Motion/Robot/ReportPosition",
+          "direction": "IN",
+          "params": [
+            {
+              "id": 3,
+              "name": "x",
+              "typeName": "float",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "float", "value": "0.5" }
+            },
+            {
+              "id": 4,
+              "name": "y",
+              "typeName": "float",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "float", "value": "0" }
+            }
+          ]
+        },
+        {
+          "title": "Motion/Robot/SetDriveMode",
+          "direction": "OUT",
+          "params": [
+            {
+              "id": 5,
+              "name": "mode",
+              "typeName": "DriveMode",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "DriveMode", "value": "DriveMode::FORWARD" }
+            }
+          ]
+        },
+        {
+          "title": "Motion/Robot/ReportTelemetry",
+          "direction": "IN",
+          "params": []
+        },
+        {
+          "title": "Motion/Robot/Stop",
+          "direction": "OUT",
+          "params": []
+        },
+        {
+          "title": "Motion/Robot/ReportStatus",
+          "direction": "IN",
+          "params": [
+            {
+              "id": 6,
+              "name": "code",
+              "typeName": "uint8",
+              "collectionKind": null,
+              "node": { "kind": "primitive", "typeName": "uint8", "value": "0" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

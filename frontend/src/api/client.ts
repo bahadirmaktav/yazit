@@ -1,0 +1,161 @@
+import axios from 'axios'
+import type {
+  Component, CustomType, GeneratedFile, Interface, Message,
+  Parameter, Project, Service, TypeField, User,
+} from './types'
+
+const api = axios.create({ baseURL: '/api' })
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
+api.interceptors.response.use(
+  (r) => r,
+  (err) => {
+    if (err.response?.status === 401) {
+      localStorage.removeItem('token')
+      window.location.href = '/login'
+    }
+    return Promise.reject(err)
+  },
+)
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+export const authApi = {
+  login: (username: string, password: string) =>
+    api.post<{ access_token: string }>('/auth/login', { username, password }),
+  me: () => api.get<User>('/auth/me'),
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+export const projectsApi = {
+  list: () => api.get<Project[]>('/projects/'),
+  create: (name: string, description = '') =>
+    api.post<Project>('/projects/', { name, description }),
+  update: (id: number, data: { name?: string; description?: string }) =>
+    api.patch<Project>(`/projects/${id}`, data),
+  delete: (id: number) => api.delete(`/projects/${id}`),
+}
+
+// ---------------------------------------------------------------------------
+// Components
+// ---------------------------------------------------------------------------
+export const componentsApi = {
+  list: (projectId: number) =>
+    api.get<Component[]>(`/projects/${projectId}/components/`),
+  create: (projectId: number, name: string) =>
+    api.post<Component>(`/projects/${projectId}/components/`, { name }),
+  update: (projectId: number, id: number, name: string) =>
+    api.patch<Component>(`/projects/${projectId}/components/${id}`, { name }),
+  delete: (projectId: number, id: number) =>
+    api.delete(`/projects/${projectId}/components/${id}`),
+}
+
+// ---------------------------------------------------------------------------
+// Interfaces
+// ---------------------------------------------------------------------------
+export const interfacesApi = {
+  list: (projectId: number) =>
+    api.get<Interface[]>(`/projects/${projectId}/interfaces/`),
+  create: (projectId: number, data: { name: string; component_a_id: number; component_b_id: number }) =>
+    api.post<Interface>(`/projects/${projectId}/interfaces/`, data),
+  update: (projectId: number, id: number, name: string) =>
+    api.patch<Interface>(`/projects/${projectId}/interfaces/${id}`, { name }),
+  delete: (projectId: number, id: number) =>
+    api.delete(`/projects/${projectId}/interfaces/${id}`),
+}
+
+// ---------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------
+export const servicesApi = {
+  list: (projectId: number, interfaceId: number) =>
+    api.get<Service[]>(`/projects/${projectId}/interfaces/${interfaceId}/services/`),
+  create: (projectId: number, interfaceId: number, data: { name: string }) =>
+    api.post<Service>(`/projects/${projectId}/interfaces/${interfaceId}/services/`, data),
+  update: (projectId: number, interfaceId: number, id: number, data: { name: string }) =>
+    api.patch<Service>(`/projects/${projectId}/interfaces/${interfaceId}/services/${id}`, data),
+  delete: (projectId: number, interfaceId: number, id: number) =>
+    api.delete(`/projects/${projectId}/interfaces/${interfaceId}/services/${id}`),
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+const msgBase = (pid: number, iid: number, sid: number) =>
+  `/projects/${pid}/interfaces/${iid}/services/${sid}/messages`
+
+export const messagesApi = {
+  list: (pid: number, iid: number, sid: number) =>
+    api.get<Message[]>(`${msgBase(pid, iid, sid)}/`),
+  create: (pid: number, iid: number, sid: number, data: { name: string; direction: string }) =>
+    api.post<Message>(`${msgBase(pid, iid, sid)}/`, data),
+  update: (pid: number, iid: number, sid: number, mid: number, data: Partial<{ name: string; direction: string }>) =>
+    api.patch<Message>(`${msgBase(pid, iid, sid)}/${mid}`, data),
+  delete: (pid: number, iid: number, sid: number, mid: number) =>
+    api.delete(`${msgBase(pid, iid, sid)}/${mid}`),
+}
+
+// ---------------------------------------------------------------------------
+// Parameters
+// ---------------------------------------------------------------------------
+const paramBase = (pid: number, iid: number, sid: number, mid: number) =>
+  `${msgBase(pid, iid, sid)}/${mid}/parameters`
+
+export const parametersApi = {
+  list: (pid: number, iid: number, sid: number, mid: number) =>
+    api.get<Parameter[]>(`${paramBase(pid, iid, sid, mid)}/`),
+  create: (pid: number, iid: number, sid: number, mid: number, data: { name: string; type_name: string; order?: number; collection_kind?: 'list' | 'array' | null; array_size?: number | null }) =>
+    api.post<Parameter>(`${paramBase(pid, iid, sid, mid)}/`, data),
+  update: (pid: number, iid: number, sid: number, mid: number, paramId: number, data: Partial<{ name: string; type_name: string; order: number; collection_kind: string | null; array_size: number | null }>) =>
+    api.patch<Parameter>(`${paramBase(pid, iid, sid, mid)}/${paramId}`, data),
+  delete: (pid: number, iid: number, sid: number, mid: number, paramId: number) =>
+    api.delete(`${paramBase(pid, iid, sid, mid)}/${paramId}`),
+}
+
+// ---------------------------------------------------------------------------
+// Custom Types
+// ---------------------------------------------------------------------------
+export const typesApi = {
+  list: (projectId: number) =>
+    api.get<CustomType[]>(`/projects/${projectId}/types/`),
+  create: (projectId: number, data: { name: string; kind: string; base_type?: string }) =>
+    api.post<CustomType>(`/projects/${projectId}/types/`, data),
+  update: (projectId: number, id: number, name: string) =>
+    api.patch<CustomType>(`/projects/${projectId}/types/${id}`, { name }),
+  delete: (projectId: number, id: number) =>
+    api.delete(`/projects/${projectId}/types/${id}`),
+  createField: (projectId: number, typeId: number, data: { name: string; type_name?: string; int_value?: number; default_value?: string | null; order?: number; collection_kind?: string | null; array_size?: number | null; bit_width?: number | null }) =>
+    api.post<TypeField>(`/projects/${projectId}/types/${typeId}/fields`, data),
+  updateField: (projectId: number, typeId: number, fieldId: number, data: Partial<{ name: string; type_name: string; int_value: number; default_value: string | null; order: number; collection_kind: string | null; array_size: number | null; bit_width: number | null }>) =>
+    api.patch<TypeField>(`/projects/${projectId}/types/${typeId}/fields/${fieldId}`, data),
+  deleteField: (projectId: number, typeId: number, fieldId: number) =>
+    api.delete(`/projects/${projectId}/types/${typeId}/fields/${fieldId}`),
+}
+
+// ---------------------------------------------------------------------------
+// Code Generation
+// ---------------------------------------------------------------------------
+export const codegenApi = {
+  generate: async (projectId: number, componentId: number, componentName: string) => {
+    const response = await api.get(
+      `/projects/${projectId}/components/${componentId}/generate`,
+      { responseType: 'blob' },
+    )
+    const url = URL.createObjectURL(response.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${componentName}_generated.zip`
+    a.click()
+    URL.revokeObjectURL(url)
+  },
+  preview: (projectId: number, componentId: number) =>
+    api.get<{ files: GeneratedFile[] }>(`/projects/${projectId}/components/${componentId}/preview`),
+}
