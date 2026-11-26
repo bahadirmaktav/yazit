@@ -28,15 +28,15 @@ export default function ContextMenu({ x, y, items, onClose }: Props) {
     <div
       ref={ref}
       style={{ top: y, left: x }}
-      className="fixed z-50 min-w-[160px] bg-surface-raised border border-surface-border
-                 rounded-lg shadow-xl py-1 text-sm"
+      className="fixed z-50 min-w-[160px] bg-white border border-edge rounded-xl
+                 shadow-[0_20px_50px_-20px_rgba(30,27,75,0.35)] p-1 text-sm"
     >
       {items.map((item, i) => (
         <button
           key={i}
           onClick={() => { item.onClick(); onClose() }}
-          className={`w-full text-left px-4 py-2 hover:bg-surface-border transition-colors
-                      ${item.danger ? 'text-red-400 hover:text-red-300' : 'text-slate-200'}`}
+          className={`w-full text-left px-3 py-2 rounded-lg transition-colors
+                      ${item.danger ? 'text-rose-600 hover:bg-rose-50' : 'text-ink hover:bg-canvas'}`}
         >
           {item.label}
         </button>

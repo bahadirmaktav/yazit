@@ -31,9 +31,10 @@ export default function CustomMiniMap() {
       style={{
         position: 'absolute', bottom: 8, right: 8,
         width: W, height: H,
-        background: 'rgba(22,22,38,0.88)',
-        borderRadius: 6, overflow: 'hidden',
-        border: '1px solid rgba(85,85,160,0.35)',
+        background: 'rgba(255,255,255,0.92)',
+        borderRadius: 10, overflow: 'hidden',
+        border: '1px solid #e3e5ea',
+        boxShadow: '0 8px 20px -14px rgba(15,17,21,0.35)',
         pointerEvents: 'none',
         zIndex: 5,
       }}
@@ -52,7 +53,7 @@ export default function CustomMiniMap() {
               key={edge.id}
               x1={sx(src.position.x + sw / 2)} y1={sy(src.position.y + sh / 2)}
               x2={sx(tgt.position.x + tw / 2)} y2={sy(tgt.position.y + th / 2)}
-              stroke="#7070c0" strokeWidth={0.8} opacity={0.65}
+              stroke="#8a8fc9" strokeWidth={0.8} opacity={0.65}
             />
           )
         })}
@@ -64,7 +65,7 @@ export default function CustomMiniMap() {
               key={n.id}
               x={sx(n.position.x)} y={sy(n.position.y)}
               width={w * scale} height={h * scale}
-              rx={2} fill="#3b82f6" opacity={0.75}
+              rx={2} fill="#2e2a78" opacity={0.7}
             />
           )
         })}

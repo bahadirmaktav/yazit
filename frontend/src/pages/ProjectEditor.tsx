@@ -6,7 +6,7 @@ import ReactFlow, {
   type Edge, type EdgeMouseHandler, type Node,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
-import { ArrowLeft, Download, GitBranch, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Code2, Cpu, GitBranch, MousePointerClick, Plus } from 'lucide-react'
 
 import { codegenApi, componentsApi, interfacesApi, projectsApi, typesApi } from '../api/client'
 import type { Component, CustomType, GeneratedFile, Interface } from '../api/types'
@@ -17,7 +17,9 @@ import CodePreviewPanel from '../components/panels/CodePreviewPanel'
 import RightPanel from '../components/panels/RightPanel'
 import TestToolPanel from '../components/panels/TestToolPanel'
 import TypesPanel from '../components/panels/TypesPanel'
+import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
+import { btnGhost, btnPrimary, inputCls, labelCls, sectionLabel } from '../components/ui/styles'
 
 const nodeTypes = { component: ComponentNode }
 const edgeTypes = { interface: InterfaceEdge }
@@ -193,97 +195,116 @@ export default function ProjectEditor() {
 
   const customTypeNames = useMemo(() => customTypes.map((t) => t.name), [customTypes])
 
+  const TABS = [
+    { key: 'canvas', label: 'Canvas' },
+    { key: 'code', label: 'Kod önizleme' },
+    { key: 'test', label: 'Test aracı' },
+  ] as const
+
   return (
-    <div className="flex flex-col h-screen bg-surface overflow-hidden">
-      {/* Top bar */}
-      <header className="flex items-center gap-3 px-4 py-2.5 border-b border-surface-border flex-shrink-0">
+    <div className="flex flex-col h-screen bg-canvas text-ink overflow-hidden">
+      {/* Üst bant — giriş ve projeler sayfasıyla aynı gradyan */}
+      <header
+        className="relative flex items-center gap-4 h-14 px-4 flex-shrink-0 overflow-hidden text-white
+                   bg-[linear-gradient(150deg,#1e1b4b_0%,#2e2a78_55%,#22406e_100%)]"
+      >
+        <div aria-hidden className="pointer-events-none absolute -top-16 right-24 w-72 h-40 rounded-full bg-mint/20 blur-[70px]" />
         <button
           onClick={() => navigate('/projects')}
-          className="text-slate-400 hover:text-white transition-colors"
+          title="Projelere dön"
+          className="relative w-8 h-8 rounded-lg flex items-center justify-center bg-white/10
+                     hover:bg-white/20 text-white/80 hover:text-white transition-colors"
         >
-          <ArrowLeft size={18} />
+          <ArrowLeft size={16} />
         </button>
-        <h1 className="font-semibold text-white text-sm">{projectName} Proje Editoru</h1>
+        <div className="relative"><Logo size="sm" /></div>
+        <span className="relative h-5 w-px bg-white/20" />
+        <nav className="relative flex items-center gap-1.5 text-sm min-w-0">
+          <button onClick={() => navigate('/projects')} className="text-white/60 hover:text-white transition-colors">
+            Projeler
+          </button>
+          <ChevronRight size={14} className="text-white/40 flex-shrink-0" />
+          <span className="font-medium truncate">{projectName}</span>
+        </nav>
       </header>
 
       {/* Main area */}
       <div className="flex flex-1 overflow-hidden">
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
-        <div
-          className="flex flex-col flex-1 min-w-0 overflow-hidden border-r border-surface-border"
-        >
-          {selectedInterface ? (
-            <div className="flex flex-col flex-1 overflow-hidden">
-              <div className="flex-1 overflow-y-auto">
-                <RightPanel
-                  projectId={pid}
-                  iface={selectedInterface}
-                  components={components}
-                  customTypeNames={customTypeNames}
-                  onClose={() => setSelectedInterface(null)}
-                />
-              </div>
-              <TypesPanel
+        <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {selectedInterface ? (
+              <RightPanel
                 projectId={pid}
-                types={customTypes}
-                onChanged={loadAll}
+                iface={selectedInterface}
+                components={components}
+                customTypeNames={customTypeNames}
+                onClose={() => setSelectedInterface(null)}
               />
-            </div>
-          ) : (
-            <div className="flex flex-col flex-1 overflow-hidden">
-              <div className="flex-1 flex items-center justify-center">
-                <p className="text-slate-600 text-sm text-center px-6">
-                  Bir arayüze tıklayarak detayları görüntüleyin
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-center px-8">
+                <span className="w-12 h-12 rounded-2xl bg-brand/[0.07] text-brand flex items-center justify-center">
+                  <MousePointerClick size={20} />
+                </span>
+                <p className="mt-4 text-sm font-semibold text-ink">Bir arayüz seç</p>
+                <p className="mt-1 text-sm text-ink-soft max-w-xs">
+                  Servisleri, mesajları ve parametreleri düzenlemek için canvas'taki bir bağlantıya
+                  ya da alttaki listeden bir arayüze tıkla.
                 </p>
               </div>
-              <TypesPanel
-                projectId={pid}
-                types={customTypes}
-                onChanged={loadAll}
-              />
-            </div>
-          )}
+            )}
+          </div>
+          <TypesPanel projectId={pid} types={customTypes} onChanged={loadAll} />
         </div>
 
         {/* Yatay resize handle */}
-        <div
-          onMouseDown={startHResize}
-          className="w-1.5 bg-surface-border hover:bg-primary cursor-col-resize
-                     flex-shrink-0 transition-colors"
-        />
+        <div className="relative w-px bg-edge flex-shrink-0 group">
+          <div
+            onMouseDown={startHResize}
+            className="absolute inset-y-0 -left-1 -right-1 z-20 cursor-col-resize
+                       group-hover:bg-brand-focus/30 transition-colors"
+          />
+        </div>
 
         {/* ── Sağ: Canvas + Alt panel ───────────────────────────────────────── */}
         <div className="flex flex-col flex-shrink-0 overflow-hidden" style={{ width: rightWidth }}>
 
-          {/* Tab header */}
-          <div className="flex flex-shrink-0 border-b border-surface-border bg-surface-raised">
-            {(['canvas', 'code', 'test'] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setRightTab(tab)}
-                className={`px-4 py-2 text-xs font-medium transition-colors
-                  ${rightTab === tab
-                    ? 'text-white border-b-2 border-primary -mb-px'
-                    : 'text-slate-500 hover:text-slate-300'}`}
-              >
-                {tab === 'canvas' ? 'Canvas' : tab === 'code' ? 'Kod Onizleme' : 'Test Araci'}
-              </button>
-            ))}
+          {/* Sekmeler */}
+          <div className="flex items-center h-12 px-3 flex-shrink-0 border-b border-edge bg-white">
+            <div className="flex gap-1 p-1 rounded-lg bg-canvas border border-edge">
+              {TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setRightTab(tab.key)}
+                  className={`h-7 px-3 rounded-md text-xs font-medium transition-colors
+                    ${rightTab === tab.key
+                      ? 'bg-white text-ink shadow-sm border border-edge'
+                      : 'text-ink-soft hover:text-ink border border-transparent'}`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {rightTab === 'code' && previewComponent ? (
             <div className="flex-1 overflow-hidden">
               <CodePreviewPanel
+                key={previewComponent.id}
                 component={previewComponent}
                 files={previewFiles}
                 onDownload={() => handleDownload(previewComponent)}
               />
             </div>
           ) : rightTab === 'code' ? (
-            <div className="flex-1 flex items-center justify-center">
-              <p className="text-slate-600 text-sm text-center px-6">
-                Bileşen listesinden "Üret" butonuna tıklayarak kodu önizleyin
+            <div className="flex-1 flex flex-col items-center justify-center text-center px-8 bg-white">
+              <span className="w-12 h-12 rounded-2xl bg-brand/[0.07] text-brand flex items-center justify-center">
+                <Code2 size={20} />
+              </span>
+              <p className="mt-4 text-sm font-semibold text-ink">Henüz önizleme yok</p>
+              <p className="mt-1 text-sm text-ink-soft max-w-xs">
+                Canvas sekmesindeki bileşen listesinden <span className="font-medium text-ink">Kodu üret</span>'e tıkla.
               </p>
             </div>
           ) : null}
@@ -299,7 +320,7 @@ export default function ProjectEditor() {
           )}
 
           {/* Canvas (only rendered when canvas tab active) */}
-          <div className={`flex-1 relative overflow-hidden ${rightTab !== 'canvas' ? 'hidden' : ''}`}>
+          <div className={`flex-1 relative overflow-hidden bg-canvas ${rightTab !== 'canvas' ? 'hidden' : ''}`}>
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -312,29 +333,30 @@ export default function ProjectEditor() {
               fitView
               proOptions={{ hideAttribution: true }}
             >
-              <Background color="#3a3a5c" gap={20} />
-              <Controls />
+              <Background color="#c9cdd6" gap={20} size={1.2} />
+              <Controls showInteractive={false} />
               <CustomMiniMap />
 
               {/* Canvas overlay: ekleme butonları */}
               <div className="absolute top-3 left-3 z-10 flex gap-2">
                 <button
                   onClick={() => { setAddCompOpen(true); setCompName('') }}
-                  className="flex items-center gap-1.5 text-xs bg-surface-raised/90 hover:bg-surface-raised
-                             border border-surface-border text-slate-300 px-3 py-1.5 rounded-lg
-                             transition-colors backdrop-blur-sm shadow"
+                  className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium
+                             bg-white border border-edge text-ink hover:border-[#c9cdd6]
+                             shadow-[0_6px_16px_-12px_rgba(15,17,21,0.4)] transition"
                 >
-                  <Plus size={12} /> Bileşen
+                  <Plus size={13} className="text-brand" /> Bileşen
                 </button>
                 <button
                   onClick={() => { setAddIfaceOpen(true); setIfaceForm({ name: '', component_a_id: '', component_b_id: '' }) }}
                   disabled={components.length < 2}
-                  className="flex items-center gap-1.5 text-xs bg-surface-raised/90 hover:bg-surface-raised
-                             border border-surface-border text-slate-300 px-3 py-1.5 rounded-lg
-                             transition-colors backdrop-blur-sm shadow
-                             disabled:opacity-40 disabled:cursor-not-allowed"
+                  title={components.length < 2 ? 'Arayüz için en az iki bileşen gerekir' : undefined}
+                  className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium
+                             bg-white border border-edge text-ink hover:border-[#c9cdd6]
+                             shadow-[0_6px_16px_-12px_rgba(15,17,21,0.4)] transition
+                             disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Plus size={12} /> Arayüz
+                  <Plus size={13} className="text-brand" /> Arayüz
                 </button>
               </div>
             </ReactFlow>
@@ -342,37 +364,43 @@ export default function ProjectEditor() {
 
           {/* Dikey resize handle */}
           {rightTab === 'canvas' && (
-            <div
-              onMouseDown={startVResize}
-              className="h-1.5 bg-surface-border hover:bg-primary cursor-row-resize
-                         flex-shrink-0 transition-colors"
-            />
+            <div className="relative h-px bg-edge flex-shrink-0 group">
+              <div
+                onMouseDown={startVResize}
+                className="absolute inset-x-0 -top-1 -bottom-1 z-20 cursor-row-resize
+                           group-hover:bg-brand-focus/30 transition-colors"
+              />
+            </div>
           )}
 
           {/* Alt panel: Bileşenler + Arayüzler */}
           {rightTab === 'canvas' && <div
-            className="flex-shrink-0 bg-surface-raised overflow-hidden flex"
+            className="flex-shrink-0 bg-white overflow-hidden flex"
             style={{ height: bottomHeight }}
           >
             {/* Bileşenler */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-4 py-2 border-r border-surface-border">
-              <p className="text-xs text-slate-500 uppercase tracking-wide mb-2 text-center">Bileşenler</p>
+            <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5 border-r border-edge">
+              <p className={`${sectionLabel} px-1 mb-2`}>
+                Bileşenler <span className="font-medium">· {components.length}</span>
+              </p>
               {components.length === 0
-                ? <p className="text-xs text-slate-600">Henüz bileşen yok.</p>
+                ? <p className="text-xs text-ink-mute px-1">Henüz bileşen yok.</p>
                 : (
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-0.5">
                     {components.map((c) => (
                       <div
                         key={c.id}
-                        className="flex items-center gap-2 bg-surface border border-surface-border rounded-lg px-3 py-1.5"
+                        className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-canvas transition-colors"
                       >
-                        <span className="text-sm text-white flex-1 truncate">{c.name}</span>
+                        <Cpu size={13} className="text-ink-mute flex-shrink-0" />
+                        <span className="text-sm text-ink flex-1 truncate">{c.name}</span>
                         <button
                           onClick={() => handlePreview(c)}
-                          className="flex items-center gap-1 text-xs text-slate-400 hover:text-primary transition-colors flex-shrink-0"
-                          title="Kodu Üret"
+                          className="flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-medium
+                                     text-brand bg-brand/[0.06] hover:bg-brand/[0.12] transition-colors flex-shrink-0"
+                          title="Kodu üret ve önizle"
                         >
-                          <Download size={12} /> Üret
+                          <Code2 size={11} /> Kodu üret
                         </button>
                       </div>
                     ))}
@@ -382,12 +410,14 @@ export default function ProjectEditor() {
             </div>
 
             {/* Arayüzler */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-4 py-2">
-              <p className="text-xs text-slate-500 uppercase tracking-wide mb-2 text-center">Arayüzler</p>
+            <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5">
+              <p className={`${sectionLabel} px-1 mb-2`}>
+                Arayüzler <span className="font-medium">· {interfaces.length}</span>
+              </p>
               {interfaces.length === 0
-                ? <p className="text-xs text-slate-600">Henüz arayüz yok.</p>
+                ? <p className="text-xs text-ink-mute px-1">Henüz arayüz yok.</p>
                 : (
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-0.5">
                     {interfaces.map((iface) => {
                       const compA = components.find((c) => c.id === iface.component_a_id)
                       const compB = components.find((c) => c.id === iface.component_b_id)
@@ -396,15 +426,15 @@ export default function ProjectEditor() {
                         <button
                           key={iface.id}
                           onClick={() => setSelectedInterface(iface)}
-                          className={`flex items-center gap-2 rounded-lg px-3 py-1.5 border
-                                      transition-colors text-sm
+                          className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm
+                                      border transition-colors
                                       ${isSelected
-                                        ? 'bg-primary/20 border-primary text-white'
-                                        : 'bg-surface border-surface-border text-slate-300 hover:border-slate-500'}`}
+                                        ? 'bg-brand/[0.06] border-brand-focus/40 text-ink'
+                                        : 'border-transparent text-ink hover:bg-canvas'}`}
                         >
-                          <GitBranch size={12} className="flex-shrink-0" />
-                          <span>{iface.name}</span>
-                          <span className="text-xs text-slate-500">
+                          <GitBranch size={13} className={`flex-shrink-0 ${isSelected ? 'text-brand-focus' : 'text-ink-mute'}`} />
+                          <span className="font-medium truncate">{iface.name}</span>
+                          <span className="text-xs text-ink-mute truncate">
                             {compA?.name} ↔ {compB?.name}
                           </span>
                         </button>
@@ -419,68 +449,78 @@ export default function ProjectEditor() {
       </div>
 
       {/* Add Component Modal */}
-      <Modal open={addCompOpen} onClose={() => setAddCompOpen(false)} title="Bileşen Ekle">
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Bileşen adı"
-            value={compName}
-            onChange={(e) => setCompName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleAddComponent()}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
+      <Modal tone="light" open={addCompOpen} onClose={() => setAddCompOpen(false)} title="Bileşen ekle">
+        <div className="space-y-5">
+          <div>
+            <label className={labelCls}>Bileşen adı</label>
+            <input
+              autoFocus
+              placeholder="Örn. Controller"
+              value={compName}
+              onChange={(e) => setCompName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddComponent()}
+              className={inputCls}
+            />
+          </div>
           <div className="flex gap-2 justify-end">
-            <button onClick={() => setAddCompOpen(false)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleAddComponent} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Ekle</button>
+            <button onClick={() => setAddCompOpen(false)} className={btnGhost}>İptal</button>
+            <button onClick={handleAddComponent} disabled={!compName.trim()} className={btnPrimary}>Ekle</button>
           </div>
         </div>
       </Modal>
 
       {/* Add Interface Modal */}
-      <Modal open={addIfaceOpen} onClose={() => setAddIfaceOpen(false)} title="Arayüz Ekle">
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Arayüz adı"
-            value={ifaceForm.name}
-            onChange={(e) => setIfaceForm({ ...ifaceForm, name: e.target.value })}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
+      <Modal tone="light" open={addIfaceOpen} onClose={() => setAddIfaceOpen(false)} title="Arayüz ekle">
+        <div className="space-y-4">
           <div>
-            <p className="text-xs text-slate-400 mb-1">Bileşen A</p>
-            <select
-              value={ifaceForm.component_a_id}
-              onChange={(e) => setIfaceForm({ ...ifaceForm, component_a_id: e.target.value })}
-              className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                         text-white focus:outline-none focus:border-primary text-sm"
-            >
-              <option value="">Seç...</option>
-              {components.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <label className={labelCls}>Arayüz adı</label>
+            <input
+              autoFocus
+              placeholder="Örn. Motion"
+              value={ifaceForm.name}
+              onChange={(e) => setIfaceForm({ ...ifaceForm, name: e.target.value })}
+              className={inputCls}
+            />
           </div>
-          <div>
-            <p className="text-xs text-slate-400 mb-1">Bileşen B</p>
-            <select
-              value={ifaceForm.component_b_id}
-              onChange={(e) => setIfaceForm({ ...ifaceForm, component_b_id: e.target.value })}
-              className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                         text-white focus:outline-none focus:border-primary text-sm"
-            >
-              <option value="">Seç...</option>
-              {components
-                .filter((c) => String(c.id) !== ifaceForm.component_a_id)
-                .map((c) => (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Bileşen A</label>
+              <select
+                value={ifaceForm.component_a_id}
+                onChange={(e) => setIfaceForm({ ...ifaceForm, component_a_id: e.target.value })}
+                className={inputCls}
+              >
+                <option value="">Seç…</option>
+                {components.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
-            </select>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Bileşen B</label>
+              <select
+                value={ifaceForm.component_b_id}
+                onChange={(e) => setIfaceForm({ ...ifaceForm, component_b_id: e.target.value })}
+                className={inputCls}
+              >
+                <option value="">Seç…</option>
+                {components
+                  .filter((c) => String(c.id) !== ifaceForm.component_a_id)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+              </select>
+            </div>
           </div>
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setAddIfaceOpen(false)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleAddInterface} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Ekle</button>
+          <div className="flex gap-2 justify-end pt-1">
+            <button onClick={() => setAddIfaceOpen(false)} className={btnGhost}>İptal</button>
+            <button
+              onClick={handleAddInterface}
+              disabled={!ifaceForm.name || !ifaceForm.component_a_id || !ifaceForm.component_b_id}
+              className={btnPrimary}
+            >
+              Ekle
+            </button>
           </div>
         </div>
       </Modal>

@@ -3,6 +3,10 @@ import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { typesApi } from '../../api/client'
 import type { CustomType, CustomTypeKind } from '../../api/types'
 import Modal from '../ui/Modal'
+import {
+  btnDanger, btnGhost, btnPrimary, iconBtn, iconBtnDanger, inputCls, labelCls,
+  sectionLabel, segment, segmentGroup,
+} from '../ui/styles'
 
 type CollectionKind = 'list' | 'array' | null
 
@@ -160,14 +164,15 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
       )
     }
     return (
-      <input
-        placeholder="Tamsayı değer"
-        type="number"
-        value={editFieldForm.int_value}
-        onChange={(e) => setEditFieldForm({ ...editFieldForm, int_value: e.target.value })}
-        className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                   text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-      />
+      <div>
+        <label className={labelCls}>Tamsayı değer</label>
+        <input
+          type="number"
+          value={editFieldForm.int_value}
+          onChange={(e) => setEditFieldForm({ ...editFieldForm, int_value: e.target.value })}
+          className={inputCls}
+        />
+      </div>
     )
   }
 
@@ -175,18 +180,18 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
     if (ct.kind === 'STRUCT') {
       return (
         <>
-          <span className="text-primary">
+          <span className="text-brand-focus">
             {(() => {
               if (f.collection_kind === 'list') return `list<${f.type_name}>`
               if (f.collection_kind === 'array') return `${f.type_name}[${f.array_size}]`
               return f.type_name
             })()}
           </span>{' '}
-          <span className="text-slate-300">{f.name}</span>
+          <span className="text-ink">{f.name}</span>
           {f.collection_kind == null && !isStructTypeName(f.type_name ?? '') && (
             f.default_value
-              ? <span className="text-slate-500"> = {f.default_value}</span>
-              : <span className="text-slate-600"> = —</span>
+              ? <span className="text-ink-mute"> = {f.default_value}</span>
+              : <span className="text-ink-mute/60"> = —</span>
           )}
         </>
       )
@@ -194,15 +199,15 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
     if (ct.kind === 'BITFIELD') {
       return (
         <>
-          <span className="text-slate-300">{f.name}</span>
-          <span className="text-slate-500"> : {f.bit_width ?? '?'}</span>
+          <span className="text-ink">{f.name}</span>
+          <span className="text-ink-mute"> : {f.bit_width ?? '?'}</span>
         </>
       )
     }
     return (
       <>
-        <span className="text-slate-300">{f.name}</span>
-        <span className="text-slate-500"> = {f.int_value}</span>
+        <span className="text-ink">{f.name}</span>
+        <span className="text-ink-mute"> = {f.int_value}</span>
       </>
     )
   }
@@ -264,89 +269,103 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
     onChanged()
   }
 
+  const KIND_LABEL = { STRUCT: 'struct', ENUM: 'enum', BITFIELD: 'bitfield' } as const
+  const KIND_TONE = {
+    STRUCT: 'bg-sky-50 text-sky-700 border-sky-100',
+    ENUM: 'bg-amber-50 text-amber-700 border-amber-100',
+    BITFIELD: 'bg-violet-50 text-violet-700 border-violet-100',
+  } as const
+
+  const modalActions = (onCancel: () => void, onOk: () => void, okLabel: string) => (
+    <div className="flex gap-2 justify-end pt-1">
+      <button onClick={onCancel} className={btnGhost}>İptal</button>
+      <button onClick={onOk} className={btnPrimary}>{okLabel}</button>
+    </div>
+  )
+
   return (
     <>
-      <div className="flex-shrink-0">
-        <div
-          onMouseDown={startResize}
-          className="h-1.5 bg-surface-border hover:bg-primary cursor-row-resize transition-colors"
-        />
+      <div className="flex-shrink-0 bg-white">
+        <div className="relative h-px bg-edge group">
+          <div
+            onMouseDown={startResize}
+            className="absolute inset-x-0 -top-1 -bottom-1 z-20 cursor-row-resize
+                       group-hover:bg-brand-focus/30 transition-colors"
+          />
+        </div>
         {/* Header */}
-        <div className="relative flex items-center justify-center px-4 py-2 border-b border-surface-border bg-surface-raised">
-          <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Tipler</h4>
+        <div className="flex items-center justify-between px-5 h-11 border-b border-edge">
+          <h4 className={sectionLabel}>
+            Tipler <span className="font-medium">· {types.length}</span>
+          </h4>
           <button
             onClick={() => { setAddTypeOpen(true); setTypeForm({ name: '', kind: 'STRUCT', base_type: 'uint8' }) }}
-            className="absolute right-3 text-slate-500 hover:text-primary transition-colors"
+            className="flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-brand
+                       bg-brand/[0.06] hover:bg-brand/[0.12] transition-colors"
           >
-            <Plus size={14} />
+            <Plus size={12} /> Tip ekle
           </button>
         </div>
 
         {/* Two-column content */}
-        <div style={{ height: contentHeight }} className="flex bg-surface-raised overflow-hidden">
+        <div style={{ height: contentHeight }} className="flex overflow-hidden">
           {/* Left: Custom types */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1 min-w-0">
+          <div className="flex-1 overflow-y-auto p-3 space-y-1.5 min-w-0">
             {types.length === 0 && (
-              <p className="text-xs text-slate-600 px-2 py-1">Henüz tip tanımlanmadı.</p>
+              <p className="text-xs text-ink-mute px-1 py-1">
+                Henüz tip tanımlanmadı. Struct, enum veya bitfield ekleyebilirsin.
+              </p>
             )}
             {types.map((ct) => (
-              <div
-                key={ct.id}
-                className="rounded-lg bg-surface border border-surface-border"
-              >
+              <div key={ct.id} className="rounded-lg border border-edge bg-white">
                 {/* Type header */}
-                <div className="flex items-center rounded-lg hover:bg-surface-border transition-colors group">
+                <div className="flex items-center rounded-lg hover:bg-canvas transition-colors group">
                   <button
                     onClick={() => toggle(ct.id)}
-                    className="flex items-center gap-1.5 flex-1 min-w-0 px-3 py-1.5 text-left"
+                    className="flex items-center gap-2 flex-1 min-w-0 px-2.5 py-1.5 text-left"
                   >
                     {expanded.has(ct.id)
-                      ? <ChevronDown size={12} className="text-slate-400 flex-shrink-0" />
-                      : <ChevronRight size={12} className="text-slate-400 flex-shrink-0" />}
-                    <span className="text-xs font-mono text-slate-300 truncate">
-                      <span className="text-indigo-400">
-                        {({ STRUCT: 'struct', ENUM: 'enum', BITFIELD: 'bitfield' } as const)[ct.kind]}
-                      </span>
-                      {(ct.kind === 'ENUM' || ct.kind === 'BITFIELD') && (
-                        <span className="text-slate-500"> : {ct.base_type ?? 'uint8'}</span>
-                      )}
-                      {ct.kind === 'BITFIELD' && (() => {
-                        const used = ct.fields.reduce((s, f) => s + (f.bit_width ?? 0), 0)
-                        const max = BITFIELD_BIT_MAX[ct.base_type ?? 'uint8'] ?? 8
-                        return <span className={`ml-1 text-[10px] ${used > max ? 'text-red-400' : 'text-slate-600'}`}>[{used}/{max}b]</span>
-                      })()}
-                      {' '}{ct.name}
+                      ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" />
+                      : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
+                    <span className={`px-1.5 py-px rounded border font-mono text-[10px] font-medium flex-shrink-0 ${KIND_TONE[ct.kind]}`}>
+                      {KIND_LABEL[ct.kind]}
                     </span>
+                    <span className="text-sm font-medium text-ink truncate">{ct.name}</span>
+                    {(ct.kind === 'ENUM' || ct.kind === 'BITFIELD') && (
+                      <span className="font-mono text-[11px] text-ink-mute flex-shrink-0">: {ct.base_type ?? 'uint8'}</span>
+                    )}
+                    {ct.kind === 'BITFIELD' && (() => {
+                      const used = ct.fields.reduce((s, f) => s + (f.bit_width ?? 0), 0)
+                      const max = BITFIELD_BIT_MAX[ct.base_type ?? 'uint8'] ?? 8
+                      return (
+                        <span className={`font-mono text-[10px] flex-shrink-0 ${used > max ? 'text-rose-600' : 'text-ink-mute'}`}>
+                          [{used}/{max}b]
+                        </span>
+                      )
+                    })()}
                   </button>
-                  <div className="flex items-center gap-0.5 pr-2 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
-                    <button
-                      onClick={() => { setEditTypeCtx(ct); setEditTypeName(ct.name) }}
-                      className="text-slate-500 hover:text-primary transition-colors p-0.5"
-                    >
-                      <Pencil size={11} />
+                  <div className="flex items-center gap-0.5 pr-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                    <button onClick={() => { setEditTypeCtx(ct); setEditTypeName(ct.name) }} title="Tipi düzenle" className={iconBtn}>
+                      <Pencil size={12} />
                     </button>
-                    <button
-                      onClick={() => setDeleteConfirmType(ct)}
-                      className="text-slate-500 hover:text-red-400 transition-colors p-0.5"
-                    >
-                      <Trash2 size={11} />
+                    <button onClick={() => setDeleteConfirmType(ct)} title="Tipi sil" className={iconBtnDanger}>
+                      <Trash2 size={12} />
                     </button>
                   </div>
                 </div>
 
                 {/* Fields */}
                 {expanded.has(ct.id) && (
-                  <div className="px-3 pb-2 space-y-0.5">
+                  <div className="ml-[22px] mr-2 mb-2 pl-3 border-l border-edge space-y-0.5">
                     {ct.fields.map((f) => (
                       <div
                         key={f.id}
-                        className="flex items-start justify-between pl-4 pr-1 py-0.5 rounded
-                                   hover:bg-surface-border group"
+                        className="flex items-center justify-between gap-2 px-2 py-1 rounded-md hover:bg-canvas group"
                       >
-                        <div className="text-xs font-mono min-w-0 flex-1 leading-snug">
+                        <div className="text-xs font-mono min-w-0 flex-1 leading-snug truncate">
                           {renderFieldContent(ct, f)}
                         </div>
-                        <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-all">
+                        <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => {
                               setEditFieldCtx({ typeId: ct.id, fieldId: f.id, kind: ct.kind })
@@ -360,15 +379,13 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
                                 bit_width: f.bit_width != null ? String(f.bit_width) : '',
                               })
                             }}
-                            className="text-slate-500 hover:text-primary transition-colors p-0.5"
+                            title="Düzenle"
+                            className={iconBtn}
                           >
-                            <Pencil size={10} />
+                            <Pencil size={11} />
                           </button>
-                          <button
-                            onClick={() => handleDeleteField(ct.id, f.id)}
-                            className="text-slate-500 hover:text-red-400 transition-colors p-0.5"
-                          >
-                            <Trash2 size={10} />
+                          <button onClick={() => handleDeleteField(ct.id, f.id)} title="Sil" className={iconBtnDanger}>
+                            <Trash2 size={11} />
                           </button>
                         </div>
                       </div>
@@ -378,9 +395,9 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
                         setAddFieldCtx({ typeId: ct.id, kind: ct.kind })
                         setFieldForm({ name: '', type_name: 'uint8', collection_kind: null, array_size: '', int_value: '', default_value: '0', bit_width: '' })
                       }}
-                      className="flex items-center gap-1 pl-4 text-xs text-slate-600 hover:text-primary transition-colors"
+                      className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-ink-mute hover:text-brand-focus transition-colors"
                     >
-                      <Plus size={10} /> {({ STRUCT: 'alan ekle', BITFIELD: 'bit alanı ekle', ENUM: 'değer ekle' } as const)[ct.kind]}
+                      <Plus size={11} /> {({ STRUCT: 'Alan ekle', BITFIELD: 'Bit alanı ekle', ENUM: 'Değer ekle' } as const)[ct.kind]}
                     </button>
                   </div>
                 )}
@@ -389,14 +406,10 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
           </div>
 
           {/* Right: Primitive types (readonly) */}
-          <div className="w-28 flex-shrink-0 border-l border-surface-border overflow-y-auto py-2">
-            <p className="text-xs text-slate-600 uppercase tracking-wide px-2 pb-1">Primitifler</p>
+          <div className="w-32 flex-shrink-0 border-l border-edge bg-canvas/60 overflow-y-auto py-3">
+            <p className={`${sectionLabel} px-3 pb-1.5`}>Primitifler</p>
             {PRIMITIVES.map((p) => (
-              <span
-                key={p}
-                className="block text-xs font-mono text-slate-500 px-3 py-0.5 truncate"
-                title={p}
-              >
+              <span key={p} className="block text-xs font-mono text-ink-soft px-3 py-0.5 truncate" title={p}>
                 {p}
               </span>
             ))}
@@ -405,39 +418,36 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
       </div>
 
       {/* Add Type Modal */}
-      <Modal open={addTypeOpen} onClose={() => setAddTypeOpen(false)} title="Tip Ekle">
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Tip adı"
-            value={typeForm.name}
-            onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && handleCreateType()}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
-          <div className="flex gap-2">
-            {(['STRUCT', 'ENUM', 'BITFIELD'] as CustomTypeKind[]).map((k) => (
-              <button
-                key={k}
-                onClick={() => setTypeForm({ ...typeForm, kind: k })}
-                className={`flex-1 py-1.5 rounded-lg text-xs border transition-colors
-                  ${typeForm.kind === k
-                    ? 'bg-primary border-primary text-white'
-                    : 'border-surface-border text-slate-400 hover:border-slate-500'}`}
-              >
-                {k}
-              </button>
-            ))}
+      <Modal tone="light" open={addTypeOpen} onClose={() => setAddTypeOpen(false)} title="Tip ekle">
+        <div className="space-y-4">
+          <div>
+            <label className={labelCls}>Tip adı</label>
+            <input
+              autoFocus
+              placeholder="Örn. Pose"
+              value={typeForm.name}
+              onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && handleCreateType()}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Tür</label>
+            <div className={segmentGroup}>
+              {(['STRUCT', 'ENUM', 'BITFIELD'] as CustomTypeKind[]).map((k) => (
+                <button key={k} type="button" onClick={() => setTypeForm({ ...typeForm, kind: k })} className={segment(typeForm.kind === k)}>
+                  {KIND_LABEL[k]}
+                </button>
+              ))}
+            </div>
           </div>
           {(typeForm.kind === 'ENUM' || typeForm.kind === 'BITFIELD') && (
             <div>
-              <p className="text-xs text-slate-400 mb-1">Temel Tip</p>
+              <label className={labelCls}>Temel tip</label>
               <select
                 value={typeForm.base_type}
                 onChange={(e) => setTypeForm({ ...typeForm, base_type: e.target.value })}
-                className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                           text-white focus:outline-none focus:border-primary text-sm"
+                className={inputCls}
               >
                 {(typeForm.kind === 'BITFIELD' ? BITFIELD_BASE_TYPES : ENUM_BASE_TYPES).map((t) => (
                   <option key={t} value={t}>{t}</option>
@@ -445,86 +455,83 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
               </select>
             </div>
           )}
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setAddTypeOpen(false)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleCreateType} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Oluştur</button>
-          </div>
+          {modalActions(() => setAddTypeOpen(false), handleCreateType, 'Oluştur')}
         </div>
       </Modal>
 
       {/* Edit Type Modal */}
-      <Modal open={!!editTypeCtx} onClose={() => setEditTypeCtx(null)} title="Tipi Düzenle">
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Tip adı"
-            value={editTypeName}
-            onChange={(e) => setEditTypeName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleEditType()}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setEditTypeCtx(null)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleEditType} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Kaydet</button>
+      <Modal tone="light" open={!!editTypeCtx} onClose={() => setEditTypeCtx(null)} title="Tipi düzenle">
+        <div className="space-y-5">
+          <div>
+            <label className={labelCls}>Tip adı</label>
+            <input
+              autoFocus
+              value={editTypeName}
+              onChange={(e) => setEditTypeName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleEditType()}
+              className={inputCls}
+            />
           </div>
+          {modalActions(() => setEditTypeCtx(null), handleEditType, 'Kaydet')}
         </div>
       </Modal>
 
       {/* Delete Type Confirm Modal */}
-      <Modal open={!!deleteConfirmType} onClose={() => setDeleteConfirmType(null)} title="Tipi Sil">
-        <div className="space-y-4">
-          <p className="text-sm text-slate-300">
-            <span className="text-white font-mono">{deleteConfirmType?.name}</span> tipini silmek istediğinizden emin misiniz?
-            Bu işlem geri alınamaz.
+      <Modal tone="light" open={!!deleteConfirmType} onClose={() => setDeleteConfirmType(null)} title="Tipi sil">
+        <div className="space-y-5">
+          <p className="text-sm leading-6 text-ink-soft">
+            <span className="font-mono font-medium text-ink">{deleteConfirmType?.name}</span> tipini silmek
+            istediğinden emin misin? Bu işlem geri alınamaz.
           </p>
           <div className="flex gap-2 justify-end">
-            <button onClick={() => setDeleteConfirmType(null)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleDeleteType} className="px-3 py-1.5 text-sm bg-red-600 hover:bg-red-500 text-white rounded-lg">Sil</button>
+            <button onClick={() => setDeleteConfirmType(null)} className={btnGhost}>İptal</button>
+            <button onClick={handleDeleteType} className={btnDanger}>Sil</button>
           </div>
         </div>
       </Modal>
 
       {/* Edit Field Modal */}
       <Modal
+        tone="light"
         open={!!editFieldCtx}
         onClose={() => setEditFieldCtx(null)}
-        title={{ STRUCT: 'Alanı Düzenle', BITFIELD: 'Bit Alanını Düzenle', ENUM: 'Enum Değerini Düzenle' }[editFieldCtx?.kind ?? 'ENUM']}
+        title={{ STRUCT: 'Alanı düzenle', BITFIELD: 'Bit alanını düzenle', ENUM: 'Enum değerini düzenle' }[editFieldCtx?.kind ?? 'ENUM']}
       >
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Ad"
-            value={editFieldForm.name}
-            onChange={(e) => setEditFieldForm({ ...editFieldForm, name: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && handleEditField()}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
-          {renderEditFieldForm()}
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setEditFieldCtx(null)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleEditField} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Kaydet</button>
+        <div className="space-y-4">
+          <div>
+            <label className={labelCls}>Ad</label>
+            <input
+              autoFocus
+              value={editFieldForm.name}
+              onChange={(e) => setEditFieldForm({ ...editFieldForm, name: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && handleEditField()}
+              className={inputCls}
+            />
           </div>
+          {renderEditFieldForm()}
+          {modalActions(() => setEditFieldCtx(null), handleEditField, 'Kaydet')}
         </div>
       </Modal>
 
       {/* Add Field Modal */}
       <Modal
+        tone="light"
         open={!!addFieldCtx}
         onClose={() => setAddFieldCtx(null)}
-        title={{ STRUCT: 'Alan Ekle', BITFIELD: 'Bit Alanı Ekle', ENUM: 'Enum Değeri Ekle' }[addFieldCtx?.kind ?? 'ENUM']}
+        title={{ STRUCT: 'Alan ekle', BITFIELD: 'Bit alanı ekle', ENUM: 'Enum değeri ekle' }[addFieldCtx?.kind ?? 'ENUM']}
       >
-        <div className="space-y-3">
-          <input
-            autoFocus
-            placeholder="Ad"
-            value={fieldForm.name}
-            onChange={(e) => setFieldForm({ ...fieldForm, name: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && handleAddField()}
-            className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                       text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-          />
+        <div className="space-y-4">
+          <div>
+            <label className={labelCls}>Ad</label>
+            <input
+              autoFocus
+              placeholder="Örn. x"
+              value={fieldForm.name}
+              onChange={(e) => setFieldForm({ ...fieldForm, name: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddField()}
+              className={inputCls}
+            />
+          </div>
           {addFieldCtx?.kind === 'STRUCT' && (
             <StructFieldForm
               form={fieldForm}
@@ -544,19 +551,17 @@ export default function TypesPanel({ projectId, types, onChanged }: Props) {
             />
           )}
           {addFieldCtx?.kind === 'ENUM' && (
-            <input
-              placeholder="Tamsayı değer (opsiyonel)"
-              type="number"
-              value={fieldForm.int_value}
-              onChange={(e) => setFieldForm({ ...fieldForm, int_value: e.target.value })}
-              className="w-full bg-surface border border-surface-border rounded-lg px-3 py-2
-                         text-white placeholder-slate-500 focus:outline-none focus:border-primary text-sm"
-            />
+            <div>
+              <label className={labelCls}>Tamsayı değer <span className="font-normal text-ink-mute">(opsiyonel)</span></label>
+              <input
+                type="number"
+                value={fieldForm.int_value}
+                onChange={(e) => setFieldForm({ ...fieldForm, int_value: e.target.value })}
+                className={inputCls}
+              />
+            </div>
           )}
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setAddFieldCtx(null)} className="px-3 py-1.5 text-sm text-slate-400 hover:text-white">İptal</button>
-            <button onClick={handleAddField} className="px-3 py-1.5 text-sm bg-primary hover:bg-primary-hover text-white rounded-lg">Ekle</button>
-          </div>
+          {modalActions(() => setAddFieldCtx(null), handleAddField, 'Ekle')}
         </div>
       </Modal>
     </>
@@ -603,15 +608,14 @@ interface BitfieldFieldFormProps {
 }
 
 function BitfieldFieldForm({ form, onChange, currentType }: BitfieldFieldFormProps) {
-  const inputCls = 'w-full bg-surface border border-surface-border rounded-lg px-3 py-2 text-white focus:outline-none focus:border-primary text-sm'
   const maxBits = BITFIELD_BIT_MAX[currentType?.base_type ?? 'uint8'] ?? 8
   const usedBits = (currentType?.fields ?? []).reduce((s, f) => s + (f.bit_width ?? 0), 0)
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-1">
-        <p className="text-xs text-slate-400">Bit genişliği</p>
-        <span className={`text-xs ${usedBits > maxBits ? 'text-red-400' : 'text-slate-600'}`}>
+      <div className="flex items-center justify-between mb-1.5">
+        <label className="text-xs font-medium text-[#2a2e37]">Bit genişliği</label>
+        <span className={`text-xs ${usedBits > maxBits ? 'text-rose-600' : 'text-ink-mute'}`}>
           {usedBits}/{maxBits}b kullanımda
         </span>
       </div>
@@ -619,7 +623,7 @@ function BitfieldFieldForm({ form, onChange, currentType }: BitfieldFieldFormPro
         type="number"
         min="1"
         max={String(maxBits)}
-        placeholder="Örn: 3"
+        placeholder="Örn. 3"
         value={form.bit_width}
         onChange={(e) => onChange({ ...form, bit_width: e.target.value })}
         className={inputCls}
@@ -631,7 +635,6 @@ function BitfieldFieldForm({ form, onChange, currentType }: BitfieldFieldFormPro
 // ---------------------------------------------------------------------------
 
 function StructFieldForm({ form, onChange, types, currentTypeId, defaultForType, isStructTypeName, isEnumTypeName }: StructFieldFormProps) {
-  const inputCls = 'w-full bg-surface border border-surface-border rounded-lg px-3 py-2 text-white focus:outline-none focus:border-primary text-sm'
 
   const handleTypeChange = (typeName: string) => {
     onChange({ ...form, type_name: typeName, default_value: defaultForType(typeName), collection_kind: null, array_size: '' })
@@ -650,6 +653,8 @@ function StructFieldForm({ form, onChange, types, currentTypeId, defaultForType,
   return (
     <>
       {/* Type selector */}
+      <div>
+      <label className={labelCls}>Tip</label>
       <select
         value={form.type_name}
         onChange={(e) => handleTypeChange(e.target.value)}
@@ -673,34 +678,31 @@ function StructFieldForm({ form, onChange, types, currentTypeId, defaultForType,
           </optgroup>
         )}
       </select>
+      </div>
 
       {/* Collection kind */}
       <div>
-        <p className="text-xs text-slate-400 mb-1.5">Koleksiyon</p>
-        <div className="flex gap-4">
-          {(['scalar', 'list', 'array'] as const).map((kind) => (
-            <label key={kind} className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                name="field_coll"
-                checked={form.collection_kind === (kind === 'scalar' ? null : kind)}
-                onChange={() => handleCollectionChange(kind === 'scalar' ? null : kind)}
-                className="accent-primary"
-              />
-              <span className="text-xs text-slate-300">{kind}</span>
-            </label>
-          ))}
+        <label className={labelCls}>Koleksiyon</label>
+        <div className={segmentGroup}>
+          {(['scalar', 'list', 'array'] as const).map((kind) => {
+            const v = kind === 'scalar' ? null : kind
+            return (
+              <button key={kind} type="button" onClick={() => handleCollectionChange(v)} className={segment(form.collection_kind === v)}>
+                {kind === 'scalar' ? 'Tekil' : kind === 'list' ? 'Liste' : 'Dizi'}
+              </button>
+            )
+          })}
         </div>
       </div>
 
       {/* Array size */}
       {form.collection_kind === 'array' && (
         <div>
-          <p className="text-xs text-slate-400 mb-1">Boyut</p>
+          <label className={labelCls}>Boyut</label>
           <input
             type="number"
             min="1"
-            placeholder="Örn: 8"
+            placeholder="Örn. 8"
             value={form.array_size}
             onChange={(e) => onChange({ ...form, array_size: e.target.value })}
             className={inputCls}
@@ -711,7 +713,7 @@ function StructFieldForm({ form, onChange, types, currentTypeId, defaultForType,
       {/* Default value — only for scalar non-struct fields */}
       {showDefault && (
         <div>
-          <p className="text-xs text-slate-400 mb-1">Varsayılan değer</p>
+          <label className={labelCls}>Varsayılan değer</label>
           {enumType ? (
             <select
               value={form.default_value}
@@ -725,7 +727,7 @@ function StructFieldForm({ form, onChange, types, currentTypeId, defaultForType,
             </select>
           ) : (
             <input
-              placeholder="Örn: 0"
+              placeholder="Örn. 0"
               value={form.default_value}
               onChange={(e) => onChange({ ...form, default_value: e.target.value })}
               className={inputCls}

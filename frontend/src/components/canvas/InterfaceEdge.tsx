@@ -73,10 +73,10 @@ function InterfaceEdge({ id, source, target, data, selected }: EdgeProps<Interfa
         >
           <div
             className={`
-              px-2 py-0.5 rounded-md text-xs font-medium select-none transition-colors
+              px-2 py-0.5 rounded-md text-[11px] font-medium select-none transition-colors cursor-pointer
               ${selected
-                ? 'bg-primary text-white'
-                : 'bg-surface-raised border border-surface-border text-slate-300'}
+                ? 'bg-brand text-white shadow-[0_6px_16px_-8px_rgba(46,42,120,0.8)]'
+                : 'bg-white border border-edge text-ink-soft hover:text-ink hover:border-[#c9cdd6]'}
             `}
           >
             {data?.label}

@@ -29,17 +29,17 @@ function ComponentNode({ data, selected }: NodeProps<ComponentNodeData>) {
       <Handle type="target" position={Position.Top}    style={hiddenHandle} />
       <div
         className={`
-          px-4 py-3 rounded-xl border-2 bg-surface-raised min-w-[140px] text-center
-          transition-colors select-none
+          flex items-center gap-2.5 pl-2 pr-4 py-2 rounded-xl border bg-white min-w-[150px]
+          transition-all select-none
           ${selected
-            ? 'border-primary shadow-lg shadow-primary/20'
-            : 'border-surface-border hover:border-slate-500'}
+            ? 'border-brand-focus ring-4 ring-brand-focus/15 shadow-[0_12px_30px_-14px_rgba(46,42,120,0.55)]'
+            : 'border-edge shadow-[0_6px_18px_-12px_rgba(15,17,21,0.35)] hover:border-[#c9cdd6]'}
         `}
       >
-        <div className="flex items-center justify-center gap-2">
-          <Cpu size={14} className="text-primary flex-shrink-0" />
-          <span className="font-medium text-white text-sm">{data.label}</span>
-        </div>
+        <span className="w-7 h-7 rounded-lg bg-brand/[0.08] text-brand flex items-center justify-center flex-shrink-0">
+          <Cpu size={14} />
+        </span>
+        <span className="font-medium text-ink text-sm">{data.label}</span>
       </div>
     </>
   )

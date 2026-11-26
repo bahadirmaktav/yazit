@@ -14,41 +14,48 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* React Flow özelleştirmeleri */
+/* React Flow özelleştirmeleri (YAZIT açık tema) */
 .react-flow__edge-path {
-  stroke: #6366f1;
-  stroke-width: 2;
+  stroke: #9a9fce;
+  stroke-width: 1.75;
+}
+
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: #6d6fc0;
 }
 
 .react-flow__edge.selected .react-flow__edge-path {
-  stroke: #a5b4fc;
-  stroke-width: 3;
+  stroke: #4f46e5;
+  stroke-width: 2.5;
 }
 
 .react-flow__controls {
-  background: #2a2a3e;
-  border: 1px solid #3a3a5c;
-  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e3e5ea;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 20px -14px rgba(15, 17, 21, 0.35);
 }
 
 .react-flow__controls-button {
-  background: #2a2a3e;
-  border-bottom-color: #3a3a5c;
-  fill: #e2e8f0;
+  background: #ffffff;
+  border-bottom-color: #e3e5ea;
+  fill: #5b616e;
 }
 
 .react-flow__controls-button:hover {
-  background: #3a3a5c;
+  background: #f5f6f8;
+  fill: #0f1115;
 }
 
 .react-flow__minimap {
-  background: #2a2a3e;
-  border: 1px solid #3a3a5c;
+  background: #ffffff;
+  border: 1px solid #e3e5ea;
   border-radius: 8px;
 }
 
 /* Custom scrollbar */
-::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar       { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #3a3a5c; border-radius: 2px; }
-::-webkit-scrollbar-thumb:hover { background: #5555a0; }
+::-webkit-scrollbar-thumb { background: #c4c8d1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #9aa0ab; }
