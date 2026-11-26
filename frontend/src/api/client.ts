@@ -1,7 +1,7 @@
 import axios from 'axios'
 import type {
   Component, CustomType, GeneratedFile, Interface, Message,
-  Parameter, Project, Service, TypeField, User,
+  Parameter, Project, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
 } from './types'
 
 const api = axios.create({ baseURL: '/api' })
@@ -145,6 +145,26 @@ export const typesApi = {
 // ---------------------------------------------------------------------------
 // Code Generation
 // ---------------------------------------------------------------------------
+export const scenariosApi = {
+  list: (projectId: number) =>
+    api.get<TestScenario[]>(`/projects/${projectId}/scenarios/`),
+  create: (projectId: number, data: { kind: ScenarioKind; name: string; component_id?: number; steps?: unknown[] }) =>
+    api.post<TestScenario>(`/projects/${projectId}/scenarios/`, data),
+  update: (projectId: number, id: number, data: Partial<{ name: string; steps: unknown[] }>) =>
+    api.patch<TestScenario>(`/projects/${projectId}/scenarios/${id}`, data),
+  delete: (projectId: number, id: number) =>
+    api.delete(`/projects/${projectId}/scenarios/${id}`),
+}
+
+export const scenarioEntriesApi = {
+  list: (projectId: number, componentId: number) =>
+    api.get<ScenarioEntry[]>(`/projects/${projectId}/components/${componentId}/scenario-entries/`),
+  link: (projectId: number, componentId: number, scenarioId: number) =>
+    api.post<ScenarioEntry>(`/projects/${projectId}/components/${componentId}/scenario-entries/`, { scenario_id: scenarioId }),
+  remove: (projectId: number, componentId: number, entryId: number) =>
+    api.delete(`/projects/${projectId}/components/${componentId}/scenario-entries/${entryId}`),
+}
+
 export const codegenApi = {
   generate: async (projectId: number, componentId: number, componentName: string) => {
     const response = await api.get(

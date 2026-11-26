@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Lock, Pencil, Play, Plus,
-  RotateCcw, Square, Trash2, Upload,
+  ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Link2, Lock, Pencil,
+  Play, Plus, RotateCcw, Square, Trash2, Unlink, Upload, Workflow,
 } from 'lucide-react'
-import { componentsApi, interfacesApi, messagesApi, parametersApi, projectsApi, servicesApi, typesApi } from '../api/client'
-import type { Component, CustomType, Interface, Parameter } from '../api/types'
+import {
+  componentsApi, interfacesApi, messagesApi, parametersApi, projectsApi, scenarioEntriesApi, scenariosApi, servicesApi, typesApi,
+} from '../api/client'
+import type { Component, CustomType, Interface, Parameter, ScenarioEntry, TestScenario } from '../api/types'
+import {
+  SKIP_REASON_TEXT, peerOfMessage, projectSystemStep, type ProjectedStep, type SystemMessageMeta,
+} from '../lib/scenarioProjection'
 import { TestAgentClient, type AgentEvent } from '../api/testAgentClient'
 import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
@@ -63,11 +68,16 @@ type StepDraft = {
   messageId?: number
   params: StepParam[]
   expanded: boolean
+  /** Bileşen senaryosunda bileşenin gözünden yön; sistem senaryosunda kullanılmaz. */
   direction: StepDirection
-  status?: 'idle' | 'running' | 'passed' | 'failed'
-  paramStatus?: Record<number, 'passed' | 'failed'>
 }
-type ScenarioDraft = { id: string; name: string; steps: StepDraft[]; collapsed: boolean }
+/** `id` = DB'deki senaryo id'si (string). */
+type ScenarioDraft = { id: string; dbId: number; name: string; steps: StepDraft[]; collapsed: boolean }
+type StepRunStatus = { status: 'running' | 'passed' | 'failed'; paramStatus: Record<number, 'passed' | 'failed'> }
+
+/** scenariosByComponent içinde sistem senaryolarının tutulduğu anahtar (bileşen id'leri 1'den başlar). */
+const SYSTEM_OWNER = 0
+const AUTOSAVE_MS = 600
 
 type ScenarioBundleParam = {
   id: number
@@ -163,6 +173,59 @@ function sanitizeNode(raw: unknown): ValueNode | null {
   return null
 }
 
+/** Kaydedilen JSON'a UI'ya özel `expanded` bayrakları girmez (açıp kapamak kayıt tetiklemesin). */
+function stripExpanded(node: ValueNode): unknown {
+  if (node.kind === 'primitive') return node
+  if (node.kind === 'struct') {
+    return { kind: 'struct', typeName: node.typeName, fields: node.fields.map((f) => ({ name: f.name, typeName: f.typeName, node: stripExpanded(f.node) })) }
+  }
+  return { kind: node.kind, typeName: node.typeName, items: node.items.map((it) => stripExpanded(it)) }
+}
+
+function stepToJson(st: StepDraft, system: boolean) {
+  return {
+    title: st.title,
+    messageId: st.messageId,
+    ...(system ? {} : { direction: st.direction }),
+    params: st.params.map((p) => ({ id: p.id, name: p.name, typeName: p.typeName, collectionKind: p.collectionKind, node: stripExpanded(p.node) })),
+  }
+}
+
+function scenarioSnapshot(s: ScenarioDraft, system: boolean) {
+  return JSON.stringify({ name: s.name, steps: s.steps.map((st) => stepToJson(st, system)) })
+}
+
+function stepsFromJson(stepsRaw: unknown): StepDraft[] {
+  if (!Array.isArray(stepsRaw)) return []
+  return stepsRaw.map((step) => {
+    const safeStep = (step ?? {}) as Partial<ScenarioBundleStep>
+    const paramsRaw = Array.isArray(safeStep.params) ? safeStep.params : []
+    return {
+      id: mkId('step'),
+      title: String(safeStep.title ?? 'Test Adimi'),
+      messageId: Number((safeStep as { messageId?: unknown }).messageId ?? 0) || undefined,
+      direction: safeStep.direction === 'IN' ? 'IN' : 'OUT',
+      expanded: false,
+      params: paramsRaw.map((param) => {
+        const safeParam = param as Partial<ScenarioBundleParam>
+        const sanitized = sanitizeNode(safeParam.node)
+        return {
+          id: Number(safeParam.id ?? 0),
+          name: String(safeParam.name ?? 'param'),
+          typeName: String(safeParam.typeName ?? 'uint8'),
+          collectionKind: safeParam.collectionKind === 'array' || safeParam.collectionKind === 'list' ? safeParam.collectionKind : null,
+          node: sanitized ?? { kind: 'primitive', value: '', typeName: String(safeParam.typeName ?? 'uint8') },
+          expanded: false,
+        }
+      }),
+    }
+  })
+}
+
+function scenarioFromDb(sc: TestScenario): ScenarioDraft {
+  return { id: String(sc.id), dbId: sc.id, name: sc.name, steps: stepsFromJson(sc.steps), collapsed: false }
+}
+
 function nodeToPlain(node: ValueNode): unknown {
   if (node.kind === 'primitive') return node.value
   if (node.kind === 'array' || node.kind === 'list') return node.items.map((it) => nodeToPlain(it))
@@ -184,7 +247,19 @@ export default function TestToolRunnerPage() {
   const [configs, setConfigs] = useState<Record<string, LinkConfig>>({})
   const [linkConnections, setLinkConnections] = useState<Record<string, LinkState>>({})
   const [peerPanelExpanded, setPeerPanelExpanded] = useState<Record<string, boolean>>({})
+  // Bileşen senaryoları sahip bileşenin id'si altında, sistem senaryoları SYSTEM_OWNER altında
   const [scenariosByComponent, setScenariosByComponent] = useState<Record<number, ScenarioDraft[]>>({})
+  const [entriesByComponent, setEntriesByComponent] = useState<Record<number, ScenarioEntry[]>>({})
+  const [systemMeta, setSystemMeta] = useState<Record<number, SystemMessageMeta>>({})
+  // Koşum durumları kart + senaryo bazında (`${compId}:${scenarioId}` → adım id → durum); kaydedilmez
+  const [stepStatus, setStepStatus] = useState<Record<string, Record<string, StepRunStatus>>>({})
+  const [showSkipped, setShowSkipped] = useState<Record<string, boolean>>({})
+  // Karta bağlı sistem senaryolarının açık/kapalı durumu kart bazında (paylaşılan senaryoyu etkilemez)
+  const [linkedCollapsed, setLinkedCollapsed] = useState<Record<string, boolean>>({})
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [systemPanelOpen, setSystemPanelOpen] = useState(false)
+  const [linkSystemModal, setLinkSystemModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string }>({ open: false, componentId: null, scenarioId: '' })
+  const savedSnapshots = useRef<Record<string, string>>({})
   const [addStepModal, setAddStepModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string | null }>({ open: false, componentId: null, scenarioId: null })
   const [editScenarioModal, setEditScenarioModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string | null; name: string }>({ open: false, componentId: null, scenarioId: null, name: '' })
   const [editStepModal, setEditStepModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string | null; stepId: string | null; title: string }>({ open: false, componentId: null, scenarioId: null, stepId: null, title: '' })
@@ -222,6 +297,7 @@ export default function TestToolRunnerPage() {
           projectsApi.list(),
         ])
         const msgMap: Record<number, MessageOption[]> = {}
+        const metaMap: Record<number, SystemMessageMeta> = {}
         for (const c of compsRes.data) msgMap[c.id] = []
         for (const iface of ifacesRes.data) {
           const a = compsRes.data.find((c) => c.id === iface.component_a_id)
@@ -231,12 +307,39 @@ export default function TestToolRunnerPage() {
             const messagesRes = await messagesApi.list(pid, iface.id, svc.id)
             for (const msg of messagesRes.data) {
               const paramsRes = await parametersApi.list(pid, iface.id, svc.id, msg.id)
+              metaMap[msg.id] = {
+                id: msg.id,
+                senderId: msg.direction === 'A_TO_B' ? iface.component_a_id : iface.component_b_id,
+                receiverId: msg.direction === 'A_TO_B' ? iface.component_b_id : iface.component_a_id,
+                serviceName: svc.name,
+                messageName: msg.name,
+              }
               msgMap[iface.component_a_id].push({ id: msg.id, direction: msg.direction === 'A_TO_B' ? 'OUT' : 'IN', label: `${svc.name}/${b?.name ?? 'Peer'}/${msg.name}`, parameters: paramsRes.data })
               msgMap[iface.component_b_id].push({ id: msg.id, direction: msg.direction === 'B_TO_A' ? 'OUT' : 'IN', label: `${svc.name}/${a?.name ?? 'Peer'}/${msg.name}`, parameters: paramsRes.data })
             }
           }
         }
+        const [scenariosRes, entriesRes] = await Promise.all([
+          scenariosApi.list(pid),
+          Promise.all(compsRes.data.map((c) => scenarioEntriesApi.list(pid, c.id))),
+        ])
         if (cancelled) return
+        const byOwner: Record<number, ScenarioDraft[]> = { [SYSTEM_OWNER]: [] }
+        for (const c of compsRes.data) byOwner[c.id] = []
+        const snapshots: Record<string, string> = {}
+        for (const sc of scenariosRes.data) {
+          const owner = sc.kind === 'SYSTEM' ? SYSTEM_OWNER : sc.component_id
+          if (owner === null || !byOwner[owner]) continue
+          const draft = scenarioFromDb(sc)
+          byOwner[owner].push(draft)
+          snapshots[draft.id] = scenarioSnapshot(draft, owner === SYSTEM_OWNER)
+        }
+        const entries: Record<number, ScenarioEntry[]> = {}
+        compsRes.data.forEach((c, i) => { entries[c.id] = entriesRes[i].data })
+        savedSnapshots.current = snapshots
+        setScenariosByComponent(byOwner)
+        setEntriesByComponent(entries)
+        setSystemMeta(metaMap)
         setComponents(compsRes.data)
         setInterfaces(ifacesRes.data)
         setCustomTypes(typesRes.data)
@@ -252,15 +355,29 @@ export default function TestToolRunnerPage() {
     }
   }, [pid])
 
+  // Otomatik kayıt: içeriği (ad + adımlar) son kaydedilenden farklı senaryolar debounce ile PATCH'lenir
   useEffect(() => {
-    setScenariosByComponent((prev) => {
-      const next = { ...prev }
-      for (const comp of components) {
-        if (!next[comp.id]) next[comp.id] = [{ id: mkId('scn'), name: 'Senaryo 1', steps: [], collapsed: false }]
+    if (loading) return
+    const dirty: { id: string; snapshot: string; system: boolean; scenario: ScenarioDraft }[] = []
+    for (const [owner, list] of Object.entries(scenariosByComponent)) {
+      const system = Number(owner) === SYSTEM_OWNER
+      for (const sc of list) {
+        const snapshot = scenarioSnapshot(sc, system)
+        if (savedSnapshots.current[sc.id] !== snapshot) dirty.push({ id: sc.id, snapshot, system, scenario: sc })
       }
-      return next
-    })
-  }, [components])
+    }
+    if (dirty.length === 0) return
+    const timer = setTimeout(() => {
+      setSaveState('saving')
+      Promise.all(dirty.map(async (d) => {
+        await scenariosApi.update(pid, d.scenario.dbId, { name: d.scenario.name, steps: d.scenario.steps.map((st) => stepToJson(st, d.system)) })
+        savedSnapshots.current[d.id] = d.snapshot
+      }))
+        .then(() => setSaveState('saved'))
+        .catch(() => setSaveState('error'))
+    }, AUTOSAVE_MS)
+    return () => clearTimeout(timer)
+  }, [scenariosByComponent, loading, pid])
 
   const activeComponents = useMemo(
     () => activeComponentIds.map((id) => componentById[id]).filter((comp): comp is Component => Boolean(comp)),
@@ -311,16 +428,8 @@ export default function TestToolRunnerPage() {
         paramStatus[key] = v === 'passed' ? 'passed' : 'failed'
       }
     }
-    const [compIdRaw, scenarioId] = scenarioKey.split(':')
-    const compId = Number(compIdRaw)
-    if (!compId || !scenarioId || !stepId) return
-    setScenariosByComponent((prev) => ({
-      ...prev,
-      [compId]: (prev[compId] ?? []).map((s) => (s.id !== scenarioId ? s : {
-        ...s,
-        steps: s.steps.map((st) => (st.id === stepId ? { ...st, status, paramStatus } : st)),
-      })),
-    }))
+    if (!scenarioKey || !stepId) return
+    setStepStatus((prev) => ({ ...prev, [scenarioKey]: { ...(prev[scenarioKey] ?? {}), [stepId]: { status, paramStatus } } }))
   }
 
   const pushAgentLog = (event: string, payload?: Record<string, unknown>) => {
@@ -470,18 +579,109 @@ export default function TestToolRunnerPage() {
     }
   }
 
-  const addScenario = (componentId: number) => {
-    setScenariosByComponent((prev) => {
-      const cur = prev[componentId] ?? []
-      return { ...prev, [componentId]: [...cur, { id: mkId('scn'), name: `Senaryo ${cur.length + 1}`, steps: [], collapsed: false }] }
+  const systemScenarios = scenariosByComponent[SYSTEM_OWNER] ?? []
+  const componentName = (id: number) => componentById[id]?.name ?? `#${id}`
+  const systemLabel = (m: SystemMessageMeta) => `${m.serviceName}: ${componentName(m.senderId)} → ${componentName(m.receiverId)} · ${m.messageName}`
+  const systemMessages = Object.values(systemMeta)
+  const messageParameters = (messageId: number) =>
+    (messagesByComponent[systemMeta[messageId]?.senderId ?? -1] ?? []).find((m) => m.id === messageId)?.parameters ?? []
+
+  /** Bir kartta listelenen senaryolar (giriş sırasıyla): kendi senaryoları + bağlı sistem senaryoları. */
+  const cardScenarios = (componentId: number) => (entriesByComponent[componentId] ?? [])
+    .map((entry) => {
+      const own = (scenariosByComponent[componentId] ?? []).find((s) => s.dbId === entry.scenario_id)
+      if (own) return { entry, scenario: own, system: false }
+      const sys = systemScenarios.find((s) => s.dbId === entry.scenario_id)
+      return sys ? { entry, scenario: sys, system: true } : null
     })
+    .filter((x): x is { entry: ScenarioEntry; scenario: ScenarioDraft; system: boolean } => Boolean(x))
+
+  const refreshEntries = async (componentId: number) => {
+    const res = await scenarioEntriesApi.list(pid, componentId)
+    setEntriesByComponent((prev) => ({ ...prev, [componentId]: res.data }))
   }
 
-  const removeScenario = (componentId: number, scenarioId: string) => {
-    setScenariosByComponent((prev) => {
-      const cur = (prev[componentId] ?? []).filter((s) => s.id !== scenarioId)
-      return { ...prev, [componentId]: cur.length ? cur : [{ id: mkId('scn'), name: 'Senaryo 1', steps: [], collapsed: false }] }
-    })
+  /** Senaryoları DB'de oluşturup state'e ekler (owner = bileşen id'si ya da SYSTEM_OWNER). */
+  const createScenarios = async (owner: number, items: { name: string; steps: StepDraft[] }[]) => {
+    const system = owner === SYSTEM_OWNER
+    const created: ScenarioDraft[] = []
+    for (const item of items) {
+      const res = await scenariosApi.create(pid, {
+        kind: system ? 'SYSTEM' : 'COMPONENT',
+        name: item.name,
+        ...(system ? {} : { component_id: owner }),
+        steps: item.steps.map((st) => stepToJson(st, system)),
+      })
+      const draft: ScenarioDraft = { ...scenarioFromDb(res.data), steps: item.steps }
+      savedSnapshots.current[draft.id] = scenarioSnapshot(draft, system)
+      created.push(draft)
+    }
+    setScenariosByComponent((prev) => ({ ...prev, [owner]: [...(prev[owner] ?? []), ...created] }))
+    if (!system) await refreshEntries(owner)
+  }
+
+  const addScenario = async (owner: number) => {
+    const count = owner === SYSTEM_OWNER ? systemScenarios.length : cardScenarios(owner).length
+    try {
+      await createScenarios(owner, [{ name: `${owner === SYSTEM_OWNER ? 'Sistem senaryosu' : 'Senaryo'} ${count + 1}`, steps: [] }])
+    } catch {
+      window.alert('Senaryo oluşturulamadı.')
+    }
+  }
+
+  /** Sistem panelinden: sistem senaryosunu tamamen siler (bağlı olduğu kartlardan da kalkar). */
+  const deleteSystemScenario = async (scenarioId: string) => {
+    const sc = systemScenarios.find((s) => s.id === scenarioId)
+    if (!sc) return
+    const linkedCount = Object.values(entriesByComponent).flat().filter((e) => e.scenario_id === sc.dbId).length
+    const note = linkedCount > 0 ? ` ${linkedCount} bileşen kartından da kaldırılacak.` : ''
+    if (!window.confirm(`"${sc.name}" silinsin mi?${note}`)) return
+    try {
+      await scenariosApi.delete(pid, sc.dbId)
+      setScenariosByComponent((prev) => ({ ...prev, [SYSTEM_OWNER]: (prev[SYSTEM_OWNER] ?? []).filter((s) => s.id !== scenarioId) }))
+      setEntriesByComponent((prev) => Object.fromEntries(Object.entries(prev).map(([k, list]) => [k, list.filter((e) => e.scenario_id !== sc.dbId)])))
+    } catch {
+      window.alert('Senaryo silinemedi.')
+    }
+  }
+
+  /** Karttan: bileşen senaryosunu siler ya da sistem senaryosunun bağlantısını kaldırır. */
+  const removeScenario = async (componentId: number, scenarioId: string) => {
+    if (componentId === SYSTEM_OWNER) {
+      await deleteSystemScenario(scenarioId)
+      return
+    }
+    const item = cardScenarios(componentId).find((x) => x.scenario.id === scenarioId)
+    if (!item) return
+    if (!item.system && !window.confirm(`"${item.scenario.name}" silinsin mi?`)) return
+    try {
+      await scenarioEntriesApi.remove(pid, componentId, item.entry.id)
+      if (!item.system) {
+        setScenariosByComponent((prev) => ({ ...prev, [componentId]: (prev[componentId] ?? []).filter((s) => s.id !== scenarioId) }))
+      }
+      setEntriesByComponent((prev) => ({ ...prev, [componentId]: (prev[componentId] ?? []).filter((e) => e.id !== item.entry.id) }))
+    } catch {
+      window.alert(item.system ? 'Bağlantı kaldırılamadı.' : 'Senaryo silinemedi.')
+    }
+  }
+
+  const openLinkSystem = (componentId: number) => {
+    const linked = new Set((entriesByComponent[componentId] ?? []).map((e) => e.scenario_id))
+    const first = systemScenarios.find((s) => !linked.has(s.dbId))
+    setLinkSystemModal({ open: true, componentId, scenarioId: first ? first.id : '' })
+  }
+
+  const linkSystemScenario = async () => {
+    const { componentId, scenarioId } = linkSystemModal
+    const sc = systemScenarios.find((s) => s.id === scenarioId)
+    if (!componentId || !sc) return
+    try {
+      await scenarioEntriesApi.link(pid, componentId, sc.dbId)
+      await refreshEntries(componentId)
+      setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })
+    } catch {
+      window.alert('Sistem senaryosu eklenemedi.')
+    }
   }
 
   const toggleScenario = (componentId: number, scenarioId: string) => {
@@ -492,25 +692,30 @@ export default function TestToolRunnerPage() {
   }
 
   const openAddStep = (componentId: number, scenarioId: string) => {
-    const opts = (messagesByComponent[componentId] ?? []).filter((m) => m.direction === 'OUT')
-    setStepDirection('OUT')
-    setStepMessageId(opts[0] ? String(opts[0].id) : '')
+    if (componentId === SYSTEM_OWNER) {
+      setStepMessageId(systemMessages[0] ? String(systemMessages[0].id) : '')
+    } else {
+      const opts = (messagesByComponent[componentId] ?? []).filter((m) => m.direction === 'OUT')
+      setStepDirection('OUT')
+      setStepMessageId(opts[0] ? String(opts[0].id) : '')
+    }
     setAddStepModal({ open: true, componentId, scenarioId })
   }
 
   const addStep = () => {
     const compId = addStepModal.componentId
     const scenarioId = addStepModal.scenarioId
-    if (!compId || !scenarioId || !stepMessageId) return
-    const msg = (messagesByComponent[compId] ?? []).find((m) => String(m.id) === stepMessageId)
-    if (!msg) return
-    const step: StepDraft = {
-      id: mkId('step'),
-      title: msg.label,
-      messageId: msg.id,
-      expanded: false,
-      direction: msg.direction,
-      params: msg.parameters.map((p) => ({ id: p.id, name: p.name, typeName: p.type_name, node: paramNode(p, customTypes), expanded: false, collectionKind: p.collection_kind })),
+    if (compId === null || !scenarioId || !stepMessageId) return
+    let step: StepDraft
+    const toParams = (params: Parameter[]) => params.map((p) => ({ id: p.id, name: p.name, typeName: p.type_name, node: paramNode(p, customTypes), expanded: false, collectionKind: p.collection_kind }))
+    if (compId === SYSTEM_OWNER) {
+      const meta = systemMeta[Number(stepMessageId)]
+      if (!meta) return
+      step = { id: mkId('step'), title: systemLabel(meta), messageId: meta.id, expanded: false, direction: 'OUT', params: toParams(messageParameters(meta.id)) }
+    } else {
+      const msg = (messagesByComponent[compId] ?? []).find((m) => String(m.id) === stepMessageId)
+      if (!msg) return
+      step = { id: mkId('step'), title: msg.label, messageId: msg.id, expanded: false, direction: msg.direction, params: toParams(msg.parameters) }
     }
     setScenariosByComponent((prev) => ({
       ...prev,
@@ -527,13 +732,11 @@ export default function TestToolRunnerPage() {
   }
 
   const resetScenarioStatus = (componentId: number, scenarioId: string) => {
-    setScenariosByComponent((prev) => ({
-      ...prev,
-      [componentId]: (prev[componentId] ?? []).map((s) => (s.id !== scenarioId ? s : {
-        ...s,
-        steps: s.steps.map((st) => ({ ...st, status: 'idle', paramStatus: {} })),
-      })),
-    }))
+    setStepStatus((prev) => {
+      const next = { ...prev }
+      delete next[`${componentId}:${scenarioId}`]
+      return next
+    })
   }
 
   const moveStep = (componentId: number, scenarioId: string, fromStepId: string, toStepId: string) => {
@@ -553,10 +756,21 @@ export default function TestToolRunnerPage() {
     }))
   }
 
+  /** Kartta koşacak adımlar: bileşen senaryosunda doğrudan, sistem senaryosunda projekte edilmiş. */
+  const plannedSteps = (componentId: number, scenario: ScenarioDraft, system: boolean) => scenario.steps.map((st) => {
+    if (system) return { st, projected: projectSystemStep(st.messageId, componentId, activeComponentIds, systemMeta) }
+    const peerId = peerOfMessage(st.messageId, componentId, systemMeta)
+    const projected: ProjectedStep = peerId === undefined
+      ? { runnable: false, reason: 'missing-message' }
+      : { runnable: true, direction: st.direction, peerId }
+    return { st, projected }
+  })
+
   const toggleScenarioRun = async (componentId: number, scenarioId: string) => {
     const key = `${componentId}:${scenarioId}`
     if (!agentClient || agentState !== 'connected') {
       pushAgentLog('ui.run.start.failed', { componentId, scenarioId, reason: 'agent_not_connected' })
+      window.alert('Önce yerel test ajanına bağlan.')
       return
     }
     if (runningScenarioKey === key) {
@@ -577,34 +791,40 @@ export default function TestToolRunnerPage() {
       return
     }
 
-    const scenario = (scenariosByComponent[componentId] ?? []).find((s) => s.id === scenarioId)
-    if (!scenario) return
+    const item = cardScenarios(componentId).find((x) => x.scenario.id === scenarioId)
+    if (!item) return
+    const planned = plannedSteps(componentId, item.scenario, item.system)
+      .filter((x): x is { st: StepDraft; projected: Extract<ProjectedStep, { runnable: true }> } => x.projected.runnable)
+    if (planned.length === 0) {
+      window.alert('Bu bileşen için koşturulacak adım yok.')
+      return
+    }
+    const peerIds = [...new Set(planned.map((x) => x.projected.peerId))]
+    const activePeers = peerIds.filter((id) => activeComponentIds.includes(id))
+    if (activePeers.length > 0) {
+      window.alert(`${activePeers.map(componentName).join(', ')} aktif (gerçek) bileşen; ajan simüle edemez. Bu adımları kaldır ya da bileşeni pasif yap.`)
+      return
+    }
+    const missingPorts = peerIds.filter((id) => !configs[keyFor(componentId, id)]?.port)
+    if (missingPorts.length > 0) {
+      window.alert(`Bağlantı ayarlarında port eksik: ${missingPorts.map(componentName).join(', ')}`)
+      return
+    }
+    const links = peerIds.map((peerId) => {
+      const cfg = configs[keyFor(componentId, peerId)]
+      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port) }
+    })
+
     const options = messagesByComponent[componentId] ?? []
-    const resolveMessageId = (step: StepDraft) => {
-      if (step.messageId && step.messageId > 0) return step.messageId
-      const matched = options.find((m) => m.label === step.title && m.direction === step.direction)
-      return matched?.id
-    }
-    const resolveMessageOption = (step: StepDraft) => {
-      const resolvedId = resolveMessageId(step)
-      if (resolvedId && resolvedId > 0) {
-        const byId = options.find((m) => m.id === resolvedId && m.direction === step.direction)
-        if (byId) return byId
-      }
-      return options.find((m) => m.label === step.title && m.direction === step.direction)
-    }
     setRunningScenarioKey(key)
-    setScenariosByComponent((prev) => ({
+    setStepStatus((prev) => ({
       ...prev,
-      [componentId]: (prev[componentId] ?? []).map((s) => (s.id !== scenarioId ? s : {
-        ...s,
-        steps: s.steps.map((st) => ({ ...st, status: 'running', paramStatus: {} })),
-      })),
+      [key]: Object.fromEntries(planned.map((x) => [x.st.id, { status: 'running', paramStatus: {} } as StepRunStatus])),
     }))
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setActiveRunByScenario((prev) => ({ ...prev, [key]: runId }))
     try {
-      pushAgentLog('ui.run.start.requested', { componentId, scenarioId, runId, scenarioKey: key })
+      pushAgentLog('ui.run.start.requested', { componentId, scenarioId, runId, scenarioKey: key, links: links.length })
       await agentClient.command('run.start', {
         runId,
         plan: {
@@ -615,8 +835,9 @@ export default function TestToolRunnerPage() {
             }
             return acc
           }, {}),
-          steps: scenario.steps.map((st) => {
-            const resolved = resolveMessageOption(st)
+          links,
+          steps: planned.map(({ st, projected }) => {
+            const resolved = options.find((m) => m.id === st.messageId)
             const runtimeParams = st.params.length > 0
               ? st.params
               : (resolved?.parameters ?? []).map((p) => ({
@@ -629,49 +850,36 @@ export default function TestToolRunnerPage() {
               }))
             return {
               stepId: st.id,
-              direction: st.direction,
-              messageId: resolveMessageId(st) ?? resolved?.id,
-              messageName: st.title,
+              linkId: String(projected.peerId),
+              direction: projected.direction,
+              messageId: st.messageId,
+              messageName: resolved?.label ?? st.title,
               params: runtimeParams.map((p) => ({
-              id: p.id,
-              name: p.name,
-              typeName: p.typeName,
-              wireType: (() => {
-                const ct = customTypes.find((t) => t.name === p.typeName)
-                if (!ct) return p.typeName
-                if (ct.kind === 'ENUM' || ct.kind === 'BITFIELD') return ct.base_type ?? 'uint8'
-                return p.typeName
-              })(),
-              enumValues: (() => {
-                const ct = customTypes.find((t) => t.name === p.typeName)
-                if (!ct || (ct.kind !== 'ENUM' && ct.kind !== 'BITFIELD')) return undefined
-                return ct.fields
-                  .filter((f) => typeof f.int_value === 'number')
-                  .reduce<Record<string, number>>((acc, f) => {
-                    acc[f.name] = Number(f.int_value)
-                    return acc
-                  }, {})
-              })(),
-              collectionKind: p.collectionKind,
-              node: p.node,
-              value: nodeToPlain(p.node),
-            })),
+                id: p.id,
+                name: p.name,
+                typeName: p.typeName,
+                wireType: (() => {
+                  const ct = customTypes.find((t) => t.name === p.typeName)
+                  if (!ct) return p.typeName
+                  if (ct.kind === 'ENUM' || ct.kind === 'BITFIELD') return ct.base_type ?? 'uint8'
+                  return p.typeName
+                })(),
+                enumValues: (() => {
+                  const ct = customTypes.find((t) => t.name === p.typeName)
+                  if (!ct || (ct.kind !== 'ENUM' && ct.kind !== 'BITFIELD')) return undefined
+                  return ct.fields
+                    .filter((f) => typeof f.int_value === 'number')
+                    .reduce<Record<string, number>>((acc, f) => {
+                      acc[f.name] = Number(f.int_value)
+                      return acc
+                    }, {})
+                })(),
+                collectionKind: p.collectionKind,
+                node: p.node,
+                value: nodeToPlain(p.node),
+              })),
             }
           }),
-          link: (() => {
-            const peers = peersByComponent[componentId] ?? []
-            const withPort = peers
-              .map((peer) => ({ peer, key: keyFor(componentId, peer.id), cfg: configs[keyFor(componentId, peer.id)] }))
-              .filter((x) => x.cfg?.port)
-            const preferred = withPort.find((x) => (linkConnections[x.key] ?? 'disconnected') === 'connected') ?? withPort[0]
-            if (!preferred || !preferred.cfg) return null
-            return {
-              peerName: preferred.peer.name,
-              role: preferred.cfg.role,
-              host: effectiveHost(preferred.cfg),
-              port: Number(preferred.cfg.port),
-            }
-          })(),
         },
       })
     } catch (err) {
@@ -683,6 +891,16 @@ export default function TestToolRunnerPage() {
         reason: err instanceof Error ? err.message : 'Run baslatilamadi',
       })
     }
+  }
+
+  const downloadJson = (data: unknown, fileName: string) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   const exportScenarios = (component: Component, preferredFileName?: string) => {
@@ -697,78 +915,47 @@ export default function TestToolRunnerPage() {
       exportedAt: new Date().toISOString(),
       scenarios: scenarios.map((s) => ({
         name: s.name,
-        steps: s.steps.map((st) => ({
-          title: st.title,
-          messageId: st.messageId,
-          direction: st.direction,
-          params: st.params.map((p) => ({
-            id: p.id,
-            name: p.name,
-            typeName: p.typeName,
-            collectionKind: p.collectionKind,
-            node: p.node,
-          })),
-        })),
+        steps: s.steps.map((st) => stepToJson(st, false) as ScenarioBundleStep),
       })),
     }
-    const data = JSON.stringify(bundle, null, 2)
-    const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
     const defaultName = `${component.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'component'}-scenarios.idltest.json`
-    a.href = url
-    a.download = preferredFileName ?? defaultName
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadJson(bundle, preferredFileName ?? defaultName)
+  }
+
+  const exportSystemScenarios = () => {
+    downloadJson({
+      schemaVersion: '1.0',
+      kind: 'idl-system-scenarios',
+      project: { id: pid, name: projectName },
+      exportedAt: new Date().toISOString(),
+      scenarios: systemScenarios.map((s) => ({ name: s.name, steps: s.steps.map((st) => stepToJson(st, true)) })),
+    }, `${projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'project'}-system.idltest.json`)
+  }
+
+  /** Dosyadaki senaryoları DB'ye ekler (mevcutların yanına; üzerine yazmaz). */
+  const importBundle = async (owner: number, file: File | null, expectedKind: string) => {
+    if (!file) return false
+    try {
+      const raw = JSON.parse(await file.text()) as { kind?: unknown; schemaVersion?: unknown; scenarios?: unknown }
+      if (raw.kind !== expectedKind || raw.schemaVersion !== '1.0' || !Array.isArray(raw.scenarios)) {
+        window.alert('Geçersiz senaryo dosyası biçimi.')
+        return false
+      }
+      const items = raw.scenarios.map((scenario) => {
+        const safe = (scenario ?? {}) as Partial<ScenarioBundleScenario>
+        return { name: String(safe.name ?? 'Senaryo'), steps: stepsFromJson(safe.steps) }
+      })
+      await createScenarios(owner, items)
+      return true
+    } catch {
+      window.alert('Dosya okunamadı, JSON geçersiz ya da senaryolar kaydedilemedi.')
+      return false
+    }
   }
 
   const importScenarios = async (component: Component, file: File | null) => {
-    if (!file) return
-    try {
-      const raw = JSON.parse(await file.text()) as Partial<ScenarioBundle>
-      if (raw.kind !== 'idl-test-scenarios' || raw.schemaVersion !== '1.0' || !Array.isArray(raw.scenarios)) {
-        window.alert('Geçersiz senaryo dosyası biçimi.')
-        return
-      }
-      const importedScenarios: ScenarioDraft[] = raw.scenarios.map((scenario) => {
-        const safeScenario = scenario as Partial<ScenarioBundleScenario>
-        const stepsRaw = Array.isArray(safeScenario.steps) ? safeScenario.steps : []
-        return {
-          id: mkId('scn'),
-          name: String(safeScenario.name ?? 'Senaryo'),
-          collapsed: false,
-          steps: stepsRaw.map((step) => {
-            const safeStep = step as Partial<ScenarioBundleStep>
-            const paramsRaw = Array.isArray(safeStep.params) ? safeStep.params : []
-            return {
-              id: mkId('step'),
-              title: String(safeStep.title ?? 'Test Adimi'),
-              messageId: Number((safeStep as { messageId?: unknown }).messageId ?? 0) || undefined,
-              direction: safeStep.direction === 'IN' ? 'IN' : 'OUT',
-              expanded: false,
-              params: paramsRaw.map((param) => {
-                const safeParam = param as Partial<ScenarioBundleParam>
-                const sanitized = sanitizeNode(safeParam.node)
-                return {
-                  id: Number(safeParam.id ?? 0),
-                  name: String(safeParam.name ?? 'param'),
-                  typeName: String(safeParam.typeName ?? 'uint8'),
-                  collectionKind: safeParam.collectionKind === 'array' || safeParam.collectionKind === 'list' ? safeParam.collectionKind : null,
-                  node: sanitized ?? { kind: 'primitive', value: '', typeName: String(safeParam.typeName ?? 'uint8') },
-                  expanded: false,
-                }
-              }),
-            }
-          }),
-        }
-      })
-      setScenariosByComponent((prev) => ({
-        ...prev,
-        [component.id]: importedScenarios.length > 0 ? importedScenarios : [{ id: mkId('scn'), name: 'Senaryo 1', steps: [], collapsed: false }],
-      }))
+    if (await importBundle(component.id, file, 'idl-test-scenarios') && file) {
       setImportedFileByComponent((prev) => ({ ...prev, [component.id]: file.name }))
-    } catch {
-      window.alert('Dosya okunamadı ya da JSON geçersiz.')
     }
   }
 
@@ -803,7 +990,7 @@ export default function TestToolRunnerPage() {
     return et.fields.map((f) => `${et.name}::${f.name}`)
   }
 
-  const renderParamNode = (componentId: number, scenarioId: string, stepId: string, paramId: number, node: ValueNode, path: string[] = [], withHeader = true): JSX.Element => {
+  const renderParamNode = (componentId: number, scenarioId: string, stepId: string, paramId: number, node: ValueNode, path: string[] = [], withHeader = true, readOnly = false): JSX.Element => {
     if (node.kind === 'primitive') {
       const enums = enumOptions(node.typeName)
       return (
@@ -812,6 +999,7 @@ export default function TestToolRunnerPage() {
           {enums.length > 0 ? (
             <select
               value={node.value}
+              disabled={readOnly}
               onChange={(e) => mutateParamNode(componentId, scenarioId, stepId, paramId, path, () => ({ ...node, value: e.target.value }))}
               className={valueCls}
             >
@@ -820,6 +1008,7 @@ export default function TestToolRunnerPage() {
           ) : (
             <input
               value={node.value}
+              disabled={readOnly}
               onChange={(e) => mutateParamNode(componentId, scenarioId, stepId, paramId, path, () => ({ ...node, value: e.target.value }))}
               className={`${valueCls} w-36`}
             />
@@ -840,7 +1029,7 @@ export default function TestToolRunnerPage() {
                   {f.node.kind === 'primitive' ? (
                     <>
                       <span className={`${typeCls} mr-1`}>{f.typeName}</span>
-                      <span className="font-mono">{f.name}</span> {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false)}
+                      <span className="font-mono">{f.name}</span> {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly)}
                     </>
                   ) : (
                     <div className="space-y-1">
@@ -854,7 +1043,7 @@ export default function TestToolRunnerPage() {
                       </button>
                       {'expanded' in f.node && f.node.expanded && (
                         <div className="pl-4">
-                          {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false)}
+                          {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly)}
                         </div>
                       )}
                     </div>
@@ -874,11 +1063,270 @@ export default function TestToolRunnerPage() {
         {node.expanded && (
           <div className="pl-4 space-y-1 border-l border-edge ml-1.5">
             {node.items.map((item, idx) => (
-              <div key={idx} className="text-[11px] text-ink"><span className="font-mono text-ink-mute">[{idx}]</span> {renderParamNode(componentId, scenarioId, stepId, paramId, item, [...path, String(idx)], true)}</div>
+              <div key={idx} className="text-[11px] text-ink"><span className="font-mono text-ink-mute">[{idx}]</span> {renderParamNode(componentId, scenarioId, stepId, paramId, item, [...path, String(idx)], true, readOnly)}</div>
             ))}
-            {node.kind === 'list' && (
+            {node.kind === 'list' && !readOnly && (
               <button onClick={() => mutateParamNode(componentId, scenarioId, stepId, paramId, path, () => ({ ...node, items: [...node.items, baseNode(node.typeName, customTypes)] }))} className="flex items-center gap-1 text-[11px] font-medium text-ink-mute hover:text-brand-focus transition-colors">
                 <Plus size={11} /> Eleman ekle
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderStepParams = (owner: number, scenarioId: string, st: StepDraft, out: boolean, readOnly: boolean, status: StepRunStatus | undefined) => (
+    <div className="ml-[42px] mr-2 mb-1.5 pl-3 border-l border-edge space-y-1 py-0.5">
+      {st.params.length === 0 && <p className="text-[11px] text-ink-mute">Parametre yok.</p>}
+      {st.params.map((p) => (
+        <div key={p.id} className="text-xs text-ink">
+          {out && (
+            <span
+              className={`inline-block mr-2 h-3 w-1 rounded-full align-middle ${status?.paramStatus[p.id] === 'passed' ? 'bg-emerald-500' : status?.paramStatus[p.id] === 'failed' ? 'bg-rose-500' : 'bg-edge'}`}
+            />
+          )}
+          {p.collectionKind === null ? (
+            p.node.kind === 'primitive' ? (
+              <>
+                <span className={`${typeCls} mr-1`}>{p.typeName}</span>
+                <span className="font-mono">{p.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly)}
+              </>
+            ) : (
+              <div className="space-y-1 inline-block align-top">
+                <button
+                  onClick={() => mutateParamNode(owner, scenarioId, st.id, p.id, [], (n) => (n.kind === 'struct' ? { ...n, expanded: !n.expanded } : n))}
+                  className={`${treeToggle} text-xs`}
+                >
+                  {p.node.kind === 'struct' && p.node.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  <span className={typeCls}>{p.typeName}</span>
+                  <span className="font-mono">{p.name}</span>
+                </button>
+                {p.node.kind === 'struct' && p.node.expanded && (
+                  <div className="pl-4 border-l border-edge ml-1.5">
+                    <div className="space-y-1">
+                      {p.node.fields.map((f) => (
+                        <div key={f.name} className="text-[11px] text-ink">
+                          {f.node.kind === 'primitive' ? (
+                            <>
+                              <span className={`${typeCls} mr-1`}>{f.typeName}</span>
+                              <span className="font-mono">{f.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly)}
+                            </>
+                          ) : (
+                            <div className="space-y-1">
+                              <button
+                                onClick={() => mutateParamNode(owner, scenarioId, st.id, p.id, [f.name], (n) => ((n.kind === 'struct' || n.kind === 'array' || n.kind === 'list') ? { ...n, expanded: !n.expanded } : n))}
+                                className={treeToggle}
+                              >
+                                {('expanded' in f.node && f.node.expanded) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                <span className={typeCls}>{f.typeName}</span>
+                                <span className="font-mono">{f.name}</span>
+                              </button>
+                              {'expanded' in f.node && f.node.expanded && (
+                                <div className="pl-4">
+                                  {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly)}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
+            <div className="space-y-1 inline-block align-top">
+              <button
+                onClick={() => mutateParamNode(owner, scenarioId, st.id, p.id, [], (n) => ((n.kind === 'array' || n.kind === 'list' || n.kind === 'struct') ? { ...n, expanded: !n.expanded } : n))}
+                className={`${treeToggle} text-xs`}
+              >
+                {(p.node.kind === 'array' || p.node.kind === 'list' || p.node.kind === 'struct') && p.node.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <span className={typeCls}>{p.collectionKind === 'list' ? `list<${p.typeName}>` : `${p.typeName}[${(p.node.kind === 'array' ? p.node.items.length : 0)}]`}</span>
+                <span className="font-mono">{p.name}</span>
+              </button>
+              {(p.node.kind === 'array' || p.node.kind === 'list' || p.node.kind === 'struct') && p.node.expanded && (
+                <div className="pl-4">
+                  {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+
+  /**
+   * Senaryo bloğu. `owner` adımların düzenlendiği yer (bileşen id'si ya da SYSTEM_OWNER),
+   * `cardId` senaryonun koşturulduğu bileşen kartı (sistem panelinde null).
+   * Karta bağlı sistem senaryosu salt-okunurdur; adımları kartın gözünden projekte edilir.
+   */
+  const renderScenario = (owner: number, cardId: number | null, s: ScenarioDraft) => {
+    const system = owner === SYSTEM_OWNER
+    const readOnly = system && cardId !== null
+    const runKey = cardId !== null ? `${cardId}:${s.id}` : ''
+    const running = cardId !== null && runningScenarioKey === runKey
+    const statuses = cardId !== null ? stepStatus[runKey] ?? {} : {}
+    const planned = cardId !== null ? plannedSteps(cardId, s, system) : s.steps.map((st) => ({ st, projected: null as ProjectedStep | null }))
+    const runnableCount = planned.filter((x) => x.projected?.runnable).length
+    const skippedCount = readOnly ? planned.length - runnableCount : 0
+    const skippedShown = showSkipped[runKey] ?? false
+    const visible = planned.filter((x) => !readOnly || x.projected?.runnable || skippedShown)
+    const collapsed = readOnly ? linkedCollapsed[runKey] ?? false : s.collapsed
+    const onToggleCollapse = () => (readOnly
+      ? setLinkedCollapsed((prev) => ({ ...prev, [runKey]: !collapsed }))
+      : toggleScenario(owner, s.id))
+    return (
+      <div key={s.id} className={`rounded-lg border bg-white ${running ? 'border-emerald-400/60 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]' : 'border-edge'}`}>
+        <div className={`group px-2.5 h-10 flex items-center justify-between gap-2 bg-canvas/60 rounded-t-lg ${collapsed ? 'rounded-b-lg' : 'border-b border-edge'}`}>
+          <button onClick={onToggleCollapse} className="flex items-center gap-1.5 min-w-0">
+            {collapsed ? <ChevronRight size={13} className="text-ink-mute" /> : <ChevronDown size={13} className="text-ink-mute" />}
+            {readOnly && (
+              <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border bg-violet-50 text-violet-700 border-violet-200" title="Sistem senaryosu — Sistem senaryoları panelinden düzenlenir">
+                <Workflow size={10} /> Sistem
+              </span>
+            )}
+            <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
+            <span className="text-[11px] text-ink-mute flex-shrink-0">
+              {readOnly ? `${runnableCount}/${s.steps.length} adım` : `${s.steps.length} adım`}
+            </span>
+          </button>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {readOnly && skippedCount > 0 && (
+              <button
+                onClick={() => setShowSkipped((prev) => ({ ...prev, [runKey]: !skippedShown }))}
+                className={iconBtn}
+                title={skippedShown ? `Atlanan ${skippedCount} adımı gizle` : `Atlanan ${skippedCount} adımı göster`}
+              >
+                {skippedShown ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            )}
+            {!readOnly && (
+              <button onClick={() => setEditScenarioModal({ open: true, componentId: owner, scenarioId: s.id, name: s.name })} className={iconBtn} title="Senaryoyu düzenle"><Pencil size={13} /></button>
+            )}
+            {readOnly ? (
+              <button onClick={() => void removeScenario(cardId!, s.id)} className={iconBtnDanger} title="Karttan kaldır (sistem senaryosu silinmez)"><Unlink size={13} /></button>
+            ) : (
+              <button onClick={() => void removeScenario(cardId ?? owner, s.id)} className={iconBtnDanger} title="Senaryoyu sil"><Trash2 size={13} /></button>
+            )}
+            {cardId !== null && (
+              <>
+                <span className="h-4 w-px bg-edge mx-0.5" />
+                <button
+                  onClick={() => resetScenarioStatus(cardId, s.id)}
+                  className="h-7 w-7 rounded-full border border-edge bg-white text-ink-soft hover:text-ink hover:border-[#c9cdd6] flex items-center justify-center transition-colors"
+                  title="Durumları sıfırla"
+                >
+                  <RotateCcw size={12} />
+                </button>
+                <button
+                  onClick={() => void toggleScenarioRun(cardId, s.id)}
+                  title={running ? 'Durdur' : 'Çalıştır'}
+                  className={`h-7 w-7 rounded-full flex items-center justify-center text-white shadow-sm transition-colors ${running ? 'bg-rose-600 hover:bg-rose-500' : 'bg-emerald-600 hover:bg-emerald-500'}`}
+                >
+                  {running ? <Square size={11} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-0.5" />}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {!collapsed && (
+          <div className="p-2 space-y-0.5">
+            {visible.length === 0 && (
+              <p className="text-[11px] text-ink-mute px-1 py-1">
+                {readOnly ? 'Bu bileşen için koşacak adım yok.' : 'Henüz adım yok.'}
+              </p>
+            )}
+            {visible.map(({ st, projected }) => {
+              const skipped = projected !== null && !projected.runnable
+              const direction = projected?.runnable ? projected.direction : st.direction
+              const out = direction === 'OUT'
+              const status = statuses[st.id]
+              const meta = st.messageId ? systemMeta[st.messageId] : undefined
+              return (
+                <div
+                  key={st.id}
+                  className={`rounded-md ${skipped ? 'opacity-50' : ''}`}
+                  draggable={!readOnly}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('text/plain', st.id)
+                    e.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onDragOver={(e) => {
+                    if (readOnly) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                  }}
+                  onDrop={(e) => {
+                    if (readOnly) return
+                    e.preventDefault()
+                    moveStep(owner, s.id, e.dataTransfer.getData('text/plain'), st.id)
+                  }}
+                >
+                  <div className="group w-full flex items-center gap-1.5 pl-1 pr-1.5 py-1.5 rounded-md hover:bg-canvas text-left transition-colors">
+                    {readOnly
+                      ? <span className="w-[13px] flex-shrink-0" />
+                      : <GripVertical size={13} className="text-ink-mute/50 group-hover:text-ink-mute cursor-grab flex-shrink-0" />}
+                    <span
+                      className={`h-4 w-1 rounded-full flex-shrink-0 ${cardId === null || skipped || !out ? 'bg-transparent' : status?.status === 'passed' ? 'bg-emerald-500' : status?.status === 'failed' ? 'bg-rose-500' : 'bg-edge'}`}
+                      title={cardId === null || skipped || !out ? undefined : status?.status === 'passed' ? 'Doğrulandı' : status?.status === 'failed' ? 'Hatalı' : 'Bekleniyor'}
+                    />
+                    <button
+                      onClick={() => setScenariosByComponent((prev) => ({ ...prev, [owner]: (prev[owner] ?? []).map((x) => x.id === s.id ? { ...x, steps: x.steps.map((y) => y.id === st.id ? { ...y, expanded: !y.expanded } : y) } : x) }))}
+                      className="flex items-center gap-1.5 flex-1 min-w-0"
+                    >
+                      {st.expanded ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" /> : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
+                      {cardId === null ? (
+                        <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-px rounded text-[10px] font-semibold border bg-violet-50 text-violet-700 border-violet-200">
+                          {meta ? <>{componentName(meta.senderId)} <ArrowRight size={10} /> {componentName(meta.receiverId)}</> : '?'}
+                        </span>
+                      ) : skipped ? (
+                        <span className="flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border bg-canvas text-ink-mute border-edge">Atlanır</span>
+                      ) : (
+                        <span
+                          className={`flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border ${out ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-sky-50 text-sky-700 border-sky-200'}`}
+                          title={out ? 'Bileşenden beklenen mesaj' : 'Bileşene gönderilen mesaj'}
+                        >
+                          {out ? 'Giden' : 'Gelen'}
+                        </span>
+                      )}
+                      <span className="text-sm text-ink flex-1 text-left truncate" title={skipped && projected && !projected.runnable ? SKIP_REASON_TEXT[projected.reason] : undefined}>
+                        {cardId !== null && system && st.messageId
+                          ? (messagesByComponent[cardId] ?? []).find((m) => m.id === st.messageId)?.label ?? st.title
+                          : st.title}
+                      </span>
+                    </button>
+                    {!readOnly && (
+                      <>
+                        <button
+                          onClick={() => setEditStepModal({ open: true, componentId: owner, scenarioId: s.id, stepId: st.id, title: st.title })}
+                          className={`${iconBtn} opacity-0 group-hover:opacity-100`}
+                          title="Adımı düzenle"
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          onClick={() => removeStep(owner, s.id, st.id)}
+                          className={`${iconBtnDanger} opacity-0 group-hover:opacity-100`}
+                          title="Adımı sil"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {skipped && projected && !projected.runnable && (
+                    <p className="ml-[42px] -mt-1 mb-1 text-[11px] text-ink-mute">{SKIP_REASON_TEXT[projected.reason]}</p>
+                  )}
+                  {st.expanded && renderStepParams(owner, s.id, st, cardId !== null && !skipped && out, readOnly, status)}
+                </div>
+              )
+            })}
+            {!readOnly && (
+              <button onClick={() => openAddStep(owner, s.id)} className={`${dashedAdd} h-8 mt-1 text-xs font-medium`}>
+                <Plus size={12} /> {system ? 'Mesaj adımı ekle' : 'Test adımı ekle'}
               </button>
             )}
           </div>
@@ -927,6 +1375,17 @@ export default function TestToolRunnerPage() {
         </nav>
 
         <div className="relative ml-auto flex items-center gap-2">
+          {/* Sistem senaryoları */}
+          <button
+            onClick={() => setSystemPanelOpen((prev) => !prev)}
+            className={`${headBtn} ${systemPanelOpen ? 'bg-white/[0.2]' : ''}`}
+            title="Tüm bileşenler arası mesaj akışı senaryoları"
+          >
+            <Workflow size={14} className="text-white/70" />
+            <span className="font-medium">Sistem senaryoları</span>
+            <span className="px-1.5 rounded-md bg-white/15 text-[11px] font-semibold">{systemScenarios.length}</span>
+          </button>
+
           {/* Aktif bileşenler */}
           <div className="relative">
             <button
@@ -1018,8 +1477,15 @@ export default function TestToolRunnerPage() {
         {/* Görünürlük çubuğu */}
         <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-ink">Test senaryoları</h1>
-            <p className="text-sm text-ink-soft">Senaryolar test edilen bileşenin bakış açısıyla yazılır; karşı tarafı test ajanı simüle eder.</p>
+            <h1 className="text-lg font-semibold tracking-tight text-ink flex items-center gap-2">
+              Test senaryoları
+              {saveState !== 'idle' && (
+                <span className={`text-[11px] font-medium ${saveState === 'error' ? 'text-rose-600' : 'text-ink-mute'}`}>
+                  {saveState === 'saving' ? 'Kaydediliyor…' : saveState === 'saved' ? 'Kaydedildi' : 'Kaydedilemedi'}
+                </span>
+              )}
+            </h1>
+            <p className="text-sm text-ink-soft">Senaryolar test edilen bileşenin bakış açısıyla koşar; karşı tarafları test ajanı simüle eder.</p>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
             {components.map((component) => {
@@ -1045,6 +1511,54 @@ export default function TestToolRunnerPage() {
           </div>
         </div>
 
+        {systemPanelOpen && (
+          <section className="mb-4 rounded-xl border border-edge bg-white shadow-[0_10px_30px_-24px_rgba(15,17,21,0.35)] overflow-hidden">
+            <div className={`flex items-center gap-2.5 px-4 h-12 ${PANEL_TONE.violet.head}`}>
+              <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Workflow size={13} /></span>
+              <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Sistem senaryoları</span>
+              <span className="h-4 w-px bg-violet-500/20" />
+              <span className="text-xs text-ink-soft truncate">
+                Bileşenler arası mesaj akışı. Bir bileşen kartına bağlanınca o bileşenin gözünden koşturulur.
+              </span>
+              <div className="ml-auto flex items-center gap-1 flex-shrink-0">
+                <button onClick={() => document.getElementById('system-scenario-import')?.click()} className={toolBtn} title="Sistem senaryolarını içe aktar">
+                  <Upload size={13} />
+                </button>
+                <input
+                  id="system-scenario-import"
+                  type="file"
+                  accept=".json,.idltest.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    void importBundle(SYSTEM_OWNER, e.target.files?.[0] ?? null, 'idl-system-scenarios')
+                    e.currentTarget.value = ''
+                  }}
+                />
+                <button onClick={exportSystemScenarios} disabled={systemScenarios.length === 0} className={toolBtn} title="Sistem senaryolarını dışa aktar">
+                  <Download size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 space-y-3">
+              {systemScenarios.length === 0 ? (
+                <p className="text-xs text-ink-mute">Henüz sistem senaryosu yok. Örneğin sistemin açılış akışını buradan tanımlayıp istediğin bileşen kartlarına ekleyebilirsin.</p>
+              ) : (
+                <div className="grid gap-3 lg:grid-cols-2 items-start">
+                  {systemScenarios.map((sc) => renderScenario(SYSTEM_OWNER, null, sc))}
+                </div>
+              )}
+              <button
+                onClick={() => void addScenario(SYSTEM_OWNER)}
+                disabled={systemMessages.length === 0}
+                title={systemMessages.length === 0 ? 'Projede henüz mesaj tanımlı değil' : undefined}
+                className={`${dashedAdd} h-9 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
+              >
+                <Plus size={14} /> Sistem senaryosu ekle
+              </button>
+            </div>
+          </section>
+        )}
+
         {activeComponentIds.length === 0 ? (
           <EmptyCard title="Henüz aktif bileşen seçilmedi" text="Üst banttaki “Aktif bileşenler” menüsünden test edeceğin bileşeni seç." />
         ) : shownComponents.length === 0 ? (
@@ -1053,7 +1567,7 @@ export default function TestToolRunnerPage() {
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {shownComponents.map((component) => {
               const peers = peersByComponent[component.id] ?? []
-              const scenarios = scenariosByComponent[component.id] ?? []
+              const scenarios = cardScenarios(component.id)
               return (
                 <section key={component.id} className="rounded-xl border border-edge bg-white shadow-[0_10px_30px_-24px_rgba(15,17,21,0.35)] h-[78vh] min-h-[620px] max-h-[880px] flex flex-col overflow-hidden">
                   {/* Kart başlığı */}
@@ -1189,9 +1703,9 @@ export default function TestToolRunnerPage() {
                           />
                           <button
                             onClick={() => exportScenarios(component)}
-                            disabled={scenarios.length === 0}
+                            disabled={(scenariosByComponent[component.id] ?? []).length === 0}
                             className={toolBtn}
-                            title="Senaryoları dışa aktar"
+                            title="Bileşen senaryolarını dışa aktar (sistem senaryoları hariç)"
                           >
                             <Download size={13} />
                           </button>
@@ -1209,191 +1723,23 @@ export default function TestToolRunnerPage() {
 
                       <div className="flex-1 min-h-0 overflow-y-auto -mr-1 pr-1 space-y-2">
                         {scenarios.length === 0 && (
-                          <p className="text-xs text-ink-mute px-1 py-1">Henüz senaryo yok. Aşağıdan bir senaryo ekle.</p>
+                          <p className="text-xs text-ink-mute px-1 py-1">Henüz senaryo yok. Aşağıdan bir senaryo ya da sistem senaryosu ekle.</p>
                         )}
-                        {scenarios.map((s) => {
-                          const running = runningScenarioKey === `${component.id}:${s.id}`
-                          return (
-                          <div key={s.id} className={`rounded-lg border bg-white ${running ? 'border-emerald-400/60 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]' : 'border-edge'}`}>
-                            <div className={`group px-2.5 h-10 flex items-center justify-between gap-2 bg-canvas/60 rounded-t-lg ${s.collapsed ? 'rounded-b-lg' : 'border-b border-edge'}`}>
-                              <button onClick={() => toggleScenario(component.id, s.id)} className="flex items-center gap-1.5 min-w-0">
-                                {s.collapsed ? <ChevronRight size={13} className="text-ink-mute" /> : <ChevronDown size={13} className="text-ink-mute" />}
-                                <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
-                                <span className="text-[11px] text-ink-mute flex-shrink-0">{s.steps.length} adım</span>
-                              </button>
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                <button onClick={() => setEditScenarioModal({ open: true, componentId: component.id, scenarioId: s.id, name: s.name })} className={iconBtn} title="Senaryoyu düzenle"><Pencil size={13} /></button>
-                                <button onClick={() => removeScenario(component.id, s.id)} className={iconBtnDanger} title="Senaryoyu sil"><Trash2 size={13} /></button>
-                                <span className="h-4 w-px bg-edge mx-0.5" />
-                                <button
-                                  onClick={() => resetScenarioStatus(component.id, s.id)}
-                                  className="h-7 w-7 rounded-full border border-edge bg-white text-ink-soft hover:text-ink hover:border-[#c9cdd6] flex items-center justify-center transition-colors"
-                                  title="Durumları sıfırla"
-                                >
-                                  <RotateCcw size={12} />
-                                </button>
-                                <button
-                                  onClick={() => void toggleScenarioRun(component.id, s.id)}
-                                  title={running ? 'Durdur' : 'Çalıştır'}
-                                  className={`h-7 w-7 rounded-full flex items-center justify-center text-white shadow-sm transition-colors ${running ? 'bg-rose-600 hover:bg-rose-500' : 'bg-emerald-600 hover:bg-emerald-500'}`}
-                                >
-                                  {running ? <Square size={11} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-0.5" />}
-                                </button>
-                              </div>
-                            </div>
-                            {!s.collapsed && (
-                              <div className="p-2 space-y-0.5">
-                                {s.steps.map((st) => {
-                                  const out = st.direction === 'OUT'
-                                  return (
-                                  <div
-                                    key={st.id}
-                                    className="rounded-md"
-                                    draggable
-                                    onDragStart={(e) => {
-                                      e.dataTransfer.setData('text/plain', st.id)
-                                      e.dataTransfer.effectAllowed = 'move'
-                                    }}
-                                    onDragOver={(e) => {
-                                      e.preventDefault()
-                                      e.dataTransfer.dropEffect = 'move'
-                                    }}
-                                    onDrop={(e) => {
-                                      e.preventDefault()
-                                      const fromStepId = e.dataTransfer.getData('text/plain')
-                                      moveStep(component.id, s.id, fromStepId, st.id)
-                                    }}
-                                  >
-                                    <div className="group w-full flex items-center gap-1.5 pl-1 pr-1.5 py-1.5 rounded-md hover:bg-canvas text-left transition-colors">
-                                      <GripVertical size={13} className="text-ink-mute/50 group-hover:text-ink-mute cursor-grab flex-shrink-0" />
-                                      <span
-                                        className={`h-4 w-1 rounded-full flex-shrink-0 ${!out ? 'bg-transparent' : st.status === 'passed' ? 'bg-emerald-500' : st.status === 'failed' ? 'bg-rose-500' : 'bg-edge'}`}
-                                        title={!out ? undefined : st.status === 'passed' ? 'Doğrulandı' : st.status === 'failed' ? 'Hatalı' : 'Bekleniyor'}
-                                      />
-                                      <button
-                                        onClick={() => setScenariosByComponent((prev) => ({ ...prev, [component.id]: (prev[component.id] ?? []).map((x) => x.id === s.id ? { ...x, steps: x.steps.map((y) => y.id === st.id ? { ...y, expanded: !y.expanded } : y) } : x) }))}
-                                        className="flex items-center gap-1.5 flex-1 min-w-0"
-                                      >
-                                        {st.expanded ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" /> : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
-                                        <span
-                                          className={`flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border ${out ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-sky-50 text-sky-700 border-sky-200'}`}
-                                          title={out ? 'Bileşenden beklenen mesaj' : 'Bileşene gönderilen mesaj'}
-                                        >
-                                          {out ? 'Giden' : 'Gelen'}
-                                        </span>
-                                        <span className="text-sm text-ink flex-1 text-left truncate">{st.title}</span>
-                                      </button>
-                                      <button
-                                        onClick={() => setEditStepModal({ open: true, componentId: component.id, scenarioId: s.id, stepId: st.id, title: st.title })}
-                                        className={`${iconBtn} opacity-0 group-hover:opacity-100`}
-                                        title="Adımı düzenle"
-                                      >
-                                        <Pencil size={12} />
-                                      </button>
-                                      <button
-                                        onClick={() => removeStep(component.id, s.id, st.id)}
-                                        className={`${iconBtnDanger} opacity-0 group-hover:opacity-100`}
-                                        title="Adımı sil"
-                                      >
-                                        <Trash2 size={12} />
-                                      </button>
-                                    </div>
-                                    {st.expanded && (
-                                      <div className="ml-[42px] mr-2 mb-1.5 pl-3 border-l border-edge space-y-1 py-0.5">
-                                        {st.params.length === 0 && <p className="text-[11px] text-ink-mute">Parametre yok.</p>}
-                                        {st.params.map((p) => (
-                                          <div key={p.id} className="text-xs text-ink">
-                                            {out && (
-                                              <span
-                                                className={`inline-block mr-2 h-3 w-1 rounded-full align-middle ${st.paramStatus?.[p.id] === 'passed' ? 'bg-emerald-500' : st.paramStatus?.[p.id] === 'failed' ? 'bg-rose-500' : 'bg-edge'}`}
-                                              />
-                                            )}
-                                            {p.collectionKind === null ? (
-                                              p.node.kind === 'primitive' ? (
-                                                <>
-                                                  <span className={`${typeCls} mr-1`}>{p.typeName}</span>
-                                                  <span className="font-mono">{p.name}</span> {renderParamNode(component.id, s.id, st.id, p.id, p.node, [], false)}
-                                                </>
-                                              ) : (
-                                                <div className="space-y-1 inline-block align-top">
-                                                  <button
-                                                    onClick={() => mutateParamNode(component.id, s.id, st.id, p.id, [], (n) => (n.kind === 'struct' ? { ...n, expanded: !n.expanded } : n))}
-                                                    className={`${treeToggle} text-xs`}
-                                                  >
-                                                    {p.node.kind === 'struct' && p.node.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                                    <span className={typeCls}>{p.typeName}</span>
-                                                    <span className="font-mono">{p.name}</span>
-                                                  </button>
-                                                  {p.node.kind === 'struct' && p.node.expanded && (
-                                                    <div className="pl-4 border-l border-edge ml-1.5">
-                                                      <div className="space-y-1">
-                                                        {p.node.fields.map((f) => (
-                                                          <div key={f.name} className="text-[11px] text-ink">
-                                                            {f.node.kind === 'primitive' ? (
-                                                              <>
-                                                                <span className={`${typeCls} mr-1`}>{f.typeName}</span>
-                                                                <span className="font-mono">{f.name}</span> {renderParamNode(component.id, s.id, st.id, p.id, f.node, [f.name], false)}
-                                                              </>
-                                                            ) : (
-                                                              <div className="space-y-1">
-                                                                <button
-                                                                  onClick={() => mutateParamNode(component.id, s.id, st.id, p.id, [f.name], (n) => ((n.kind === 'struct' || n.kind === 'array' || n.kind === 'list') ? { ...n, expanded: !n.expanded } : n))}
-                                                                  className={treeToggle}
-                                                                >
-                                                                  {('expanded' in f.node && f.node.expanded) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                                                  <span className={typeCls}>{f.typeName}</span>
-                                                                  <span className="font-mono">{f.name}</span>
-                                                                </button>
-                                                                {'expanded' in f.node && f.node.expanded && (
-                                                                  <div className="pl-4">
-                                                                    {renderParamNode(component.id, s.id, st.id, p.id, f.node, [f.name], false)}
-                                                                  </div>
-                                                                )}
-                                                              </div>
-                                                            )}
-                                                          </div>
-                                                        ))}
-                                                      </div>
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              )
-                                            ) : (
-                                              <div className="space-y-1 inline-block align-top">
-                                                <button
-                                                  onClick={() => mutateParamNode(component.id, s.id, st.id, p.id, [], (n) => ((n.kind === 'array' || n.kind === 'list' || n.kind === 'struct') ? { ...n, expanded: !n.expanded } : n))}
-                                                  className={`${treeToggle} text-xs`}
-                                                >
-                                                  {(p.node.kind === 'array' || p.node.kind === 'list' || p.node.kind === 'struct') && p.node.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                                  <span className={typeCls}>{p.collectionKind === 'list' ? `list<${p.typeName}>` : `${p.typeName}[${(p.node.kind === 'array' ? p.node.items.length : 0)}]`}</span>
-                                                  <span className="font-mono">{p.name}</span>
-                                                </button>
-                                                {(p.node.kind === 'array' || p.node.kind === 'list' || p.node.kind === 'struct') && p.node.expanded && (
-                                                  <div className="pl-4">
-                                                    {renderParamNode(component.id, s.id, st.id, p.id, p.node, [], false)}
-                                                  </div>
-                                                )}
-                                              </div>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                  )
-                                })}
-                                <button onClick={() => openAddStep(component.id, s.id)} className={`${dashedAdd} h-8 mt-1 text-xs font-medium`}>
-                                  <Plus size={12} /> Test adımı ekle
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                          )
-                        })}
+                        {scenarios.map(({ scenario, system }) => renderScenario(system ? SYSTEM_OWNER : component.id, component.id, scenario))}
                       </div>
-                      <button onClick={() => addScenario(component.id)} className={`${dashedAdd} h-9 flex-shrink-0 text-sm font-medium border-brand/25 text-brand bg-brand/[0.03]`}>
-                        <Plus size={14} /> Senaryo ekle
-                      </button>
+                      <div className="flex gap-2 flex-shrink-0">
+                        <button onClick={() => void addScenario(component.id)} className={`${dashedAdd} h-9 flex-1 text-sm font-medium border-brand/25 text-brand bg-brand/[0.03]`}>
+                          <Plus size={14} /> Senaryo ekle
+                        </button>
+                        <button
+                          onClick={() => openLinkSystem(component.id)}
+                          disabled={systemScenarios.length === 0}
+                          title={systemScenarios.length === 0 ? 'Önce Sistem senaryoları panelinden bir senaryo oluştur' : 'Sistem senaryosunu bu karta bağla'}
+                          className={`${dashedAdd} h-9 flex-1 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
+                        >
+                          <Link2 size={14} /> Sistem senaryosu ekle
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </section>
@@ -1411,10 +1757,19 @@ export default function TestToolRunnerPage() {
       >
         <div className="space-y-5">
           <p className="text-sm text-ink-soft -mt-1">
-            {components.find((c) => c.id === addStepModal.componentId)?.name ?? '-'}
+            {addStepModal.componentId === SYSTEM_OWNER ? 'Sistem senaryosu' : components.find((c) => c.id === addStepModal.componentId)?.name ?? '-'}
             <span className="text-ink-mute"> · </span>
             {(scenariosByComponent[addStepModal.componentId ?? -1] ?? []).find((s) => s.id === addStepModal.scenarioId)?.name ?? '-'}
           </p>
+          {addStepModal.componentId === SYSTEM_OWNER ? (
+            <div>
+              <label className={labelCls}>Mesaj</label>
+              <select value={stepMessageId} onChange={(e) => setStepMessageId(e.target.value)} className={inputCls}>
+                {systemMessages.map((m) => <option key={m.id} value={String(m.id)}>{systemLabel(m)}</option>)}
+              </select>
+              <p className="mt-2 text-xs text-ink-mute">Adımın yönü (Gelen/Giden) senaryo bir bileşen kartında koşturulurken o bileşenin gözünden belirlenir.</p>
+            </div>
+          ) : (<>
           <div>
             <label className={labelCls}>Yön</label>
             <div className={segmentGroup}>
@@ -1428,11 +1783,57 @@ export default function TestToolRunnerPage() {
               {(messagesByComponent[addStepModal.componentId ?? -1] ?? []).filter((m) => m.direction === stepDirection).map((m) => <option key={m.id} value={String(m.id)}>{m.label}</option>)}
             </select>
           </div>
+          </>)}
           <div className="flex gap-2 justify-end">
             <button onClick={() => setAddStepModal({ open: false, componentId: null, scenarioId: null })} className={btnGhost}>İptal</button>
             <button onClick={addStep} className={btnPrimary}>Ekle</button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        tone="light"
+        open={linkSystemModal.open}
+        onClose={() => setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })}
+        title="Sistem senaryosu ekle"
+      >
+        {(() => {
+          const compId = linkSystemModal.componentId ?? -1
+          const linked = new Set((entriesByComponent[compId] ?? []).map((e) => e.scenario_id))
+          const available = systemScenarios.filter((sc) => !linked.has(sc.dbId))
+          const selected = available.find((sc) => sc.id === linkSystemModal.scenarioId)
+          const preview = selected ? plannedSteps(compId, selected, true) : []
+          const runnable = preview.filter((x) => x.projected.runnable).length
+          return (
+            <div className="space-y-5">
+              <p className="text-sm text-ink-soft -mt-1">{componentName(compId)}</p>
+              {available.length === 0 ? (
+                <p className="text-sm text-ink-mute">Tüm sistem senaryoları bu karta zaten ekli.</p>
+              ) : (
+                <div>
+                  <label className={labelCls}>Sistem senaryosu</label>
+                  <select
+                    value={linkSystemModal.scenarioId}
+                    onChange={(e) => setLinkSystemModal((prev) => ({ ...prev, scenarioId: e.target.value }))}
+                    className={inputCls}
+                  >
+                    {available.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                  </select>
+                  {selected && (
+                    <p className="mt-2 text-xs text-ink-mute">
+                      Şu anki aktif bileşenlere göre {preview.length} adımdan {runnable} tanesi bu bileşen için koşturulur.
+                      Senaryo bağlı kalır; sistem senaryosundaki değişiklikler bu karta da yansır.
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })} className={btnGhost}>İptal</button>
+                <button onClick={() => void linkSystemScenario()} disabled={!selected} className={btnPrimary}>Ekle</button>
+              </div>
+            </div>
+          )
+        })()}
       </Modal>
 
       <Modal
@@ -1449,7 +1850,7 @@ export default function TestToolRunnerPage() {
           <div className="flex gap-2 justify-end">
             <button onClick={() => setEditScenarioModal({ open: false, componentId: null, scenarioId: null, name: '' })} className={btnGhost}>İptal</button>
             <button onClick={() => {
-              if (!editScenarioModal.componentId || !editScenarioModal.scenarioId) return
+              if (editScenarioModal.componentId === null || !editScenarioModal.scenarioId) return
               setScenariosByComponent((prev) => ({
                 ...prev,
                 [editScenarioModal.componentId!]: (prev[editScenarioModal.componentId!] ?? []).map((s) => s.id === editScenarioModal.scenarioId ? { ...s, name: editScenarioModal.name || 'Senaryo' } : s),
@@ -1474,7 +1875,7 @@ export default function TestToolRunnerPage() {
           <div className="flex gap-2 justify-end">
             <button onClick={() => setEditStepModal({ open: false, componentId: null, scenarioId: null, stepId: null, title: '' })} className={btnGhost}>İptal</button>
             <button onClick={() => {
-              if (!editStepModal.componentId || !editStepModal.scenarioId || !editStepModal.stepId) return
+              if (editStepModal.componentId === null || !editStepModal.scenarioId || !editStepModal.stepId) return
               setScenariosByComponent((prev) => ({
                 ...prev,
                 [editStepModal.componentId!]: (prev[editStepModal.componentId!] ?? []).map((s) => (

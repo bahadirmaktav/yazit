@@ -78,3 +78,23 @@ export interface CustomType {
   base_type?: string | null
   fields: TypeField[]
 }
+
+export type ScenarioKind = 'SYSTEM' | 'COMPONENT'
+
+/** Test Tool senaryosu. `steps` JSON olarak saklanır; biçimini Test Tool sayfası belirler. */
+export interface TestScenario {
+  id: number
+  project_id: number
+  kind: ScenarioKind
+  component_id: number | null
+  name: string
+  steps: unknown[]
+}
+
+/** Bir bileşen kartındaki senaryo girişi (kendi senaryosu ya da bağlı sistem senaryosu). */
+export interface ScenarioEntry {
+  id: number
+  component_id: number
+  scenario_id: number
+  order: number
+}
