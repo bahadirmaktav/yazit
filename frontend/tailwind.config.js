@@ -4,8 +4,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['"Space Grotesk"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Geist', 'Inter', 'system-ui', 'sans-serif'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
         primary: {
@@ -17,18 +17,23 @@ export default {
           raised: '#2a2a3e',
           border: '#3a3a5c',
         },
-        // Açık tema (YAZIT yeniden tasarımı)
-        paper: '#f6f6f3',     // göz yormayan kırık beyaz zemin
-        ink: {
-          DEFAULT: '#1d1d1f', // ana metin
-          soft: '#55555c',    // ikincil metin
-          mute: '#8e8e95',    // ipucu / placeholder
+        // YAZIT teması — göz yormayan grafit zemin + yumuşak nane vurgu
+        night: {
+          DEFAULT: '#0d1015', // sayfa zemini (saf siyah değil)
+          panel: '#13171e',   // kartlar
+          raised: '#1a1f28',  // menü, modal, input
+          edge: '#232934',    // ince kenarlar
+          strong: '#323a47',  // vurgulu kenar / hover
         },
-        line: '#e7e6e1',      // ince çizgiler, kart kenarları
-        brand: {
-          DEFAULT: '#5046e5',
-          hover: '#4338ca',
-          soft: '#eeedfd',
+        fg: {
+          DEFAULT: '#e4e7ec', // ana metin (saf beyaz değil)
+          soft: '#a0a8b5',    // ikincil metin
+          mute: '#697282',    // ipucu / placeholder
+        },
+        accent: {
+          DEFAULT: '#5fd4b8',
+          hover: '#7de0c8',
+          ink: '#05241d',     // vurgu zemin üzerindeki metin
         },
       },
     },

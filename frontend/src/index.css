@@ -10,7 +10,8 @@ body {
   margin: 0;
   background-color: #1e1e2e;
   color: #e2e8f0;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Geist', 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* React Flow özelleştirmeleri */

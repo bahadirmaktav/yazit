@@ -6,8 +6,8 @@ interface Props {
   onClose: () => void
   title: string
   children: ReactNode
-  /** `light` yeni minimalist sayfalar için; editör hâlâ `dark` kullanıyor. */
-  tone?: 'dark' | 'light'
+  /** `night` yeni YAZIT sayfaları için; editör hâlâ eski `dark` tonunu kullanıyor. */
+  tone?: 'dark' | 'night'
 }
 
 export default function Modal({ open, onClose, title, children, tone = 'dark' }: Props) {
@@ -20,26 +20,26 @@ export default function Modal({ open, onClose, title, children, tone = 'dark' }:
 
   if (!open) return null
 
-  const light = tone === 'light'
+  const night = tone === 'night'
 
   return (
     <div
       className={`fixed inset-0 z-50 flex items-center justify-center px-4
-        ${light ? 'bg-ink/20 backdrop-blur-sm' : 'bg-black/60'}`}
+        ${night ? 'bg-black/50 backdrop-blur-sm' : 'bg-black/60'}`}
       onClick={onClose}
     >
       <div
-        className={light
-          ? 'bg-white border border-line rounded-3xl p-7 w-full max-w-md shadow-[0_30px_80px_-30px_rgba(29,29,31,0.35)]'
+        className={night
+          ? 'bg-night-raised border border-night-edge rounded-2xl p-6 w-full max-w-md shadow-[0_40px_100px_-30px_rgba(0,0,0,0.8)]'
           : 'bg-surface-raised border border-surface-border rounded-xl p-6 w-full max-w-md shadow-xl'}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
-          <h3 className={`font-semibold ${light ? 'text-ink text-lg font-display' : 'text-white'}`}>{title}</h3>
+          <h3 className={`font-semibold ${night ? 'text-fg text-base' : 'text-white'}`}>{title}</h3>
           <button
             onClick={onClose}
-            className={light
-              ? 'text-ink-mute hover:text-ink transition-colors'
+            className={night
+              ? 'text-fg-mute hover:text-fg transition-colors'
               : 'text-slate-400 hover:text-white transition-colors'}
           >
             <X size={18} />
