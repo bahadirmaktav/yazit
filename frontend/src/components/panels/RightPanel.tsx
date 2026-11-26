@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowLeftRight, ArrowRight, Braces, ChevronDown, ChevronRight, GripVertical, Layers,
+  ArrowLeftRight, Braces, ChevronDown, ChevronRight, GripVertical, Layers,
   MousePointerClick, Pencil, Plus, Trash2, X,
 } from 'lucide-react'
 import {
@@ -15,7 +15,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { messagesApi, parametersApi, servicesApi } from '../../api/client'
 import type { Component, Interface, Message, MessageDirection, Parameter, Service } from '../../api/types'
 import {
-  btnGhost, btnPrimary, iconBtn, iconBtnDanger, inputCls, labelCls, sectionLabel, segment, segmentGroup,
+  btnGhost, btnPrimary, dashedAdd, iconBtn, iconBtnDanger, inputCls, labelCls, sectionLabel, segment, segmentGroup,
 } from '../ui/styles'
 
 const PRIMITIVES = [
@@ -392,7 +392,6 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
                                   params={parameters[msg.id]}
                                   isParamEditing={isEditing.param}
                                   addingParam={editor?.kind === 'param' && editor.mode === 'add' && editor.messageId === msg.id}
-                                  customTypeNames={customTypeNames}
                                   onToggle={() => toggleMessage(msg.id)}
                                   onEdit={() => openEditor({ kind: 'message', mode: 'edit', serviceId: svc.id, msg })}
                                   onEditParam={(param) => openEditor({ kind: 'param', mode: 'edit', serviceId: svc.id, messageId: msg.id, param })}
@@ -468,7 +467,6 @@ interface SortableMessageProps {
   params: Parameter[] | undefined
   isParamEditing: (id: number) => boolean
   addingParam: boolean
-  customTypeNames: string[]
   onToggle: () => void
   onEdit: () => void
   onEditParam: (p: Parameter) => void
@@ -476,7 +474,7 @@ interface SortableMessageProps {
 }
 
 function SortableMessage({
-  msg, draggable, open, editing, params, isParamEditing, addingParam, customTypeNames,
+  msg, draggable, open, editing, params, isParamEditing, addingParam,
   onToggle, onEdit, onEditParam, onAddParam,
 }: SortableMessageProps) {
   const {
@@ -489,8 +487,6 @@ function SortableMessage({
     zIndex: isDragging ? 10 : undefined,
     position: 'relative',
   }
-  const tone = DIR_TONE[msg.direction]
-  const DirIcon = msg.direction === 'A_TO_B' ? ArrowRight : ArrowLeft
   const paramCount = params?.length
 
   return (
@@ -530,9 +526,6 @@ function SortableMessage({
         {open
           ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" />
           : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
-        <span className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 ${tone.tile}`}>
-          <DirIcon size={12} />
-        </span>
         <span className="text-sm font-medium text-ink flex-1 truncate">{msg.name}</span>
         {paramCount !== undefined && (
           <span className="text-[11px] text-ink-mute flex-shrink-0">
@@ -549,25 +542,20 @@ function SortableMessage({
       </div>
 
       {open && (
-        <div className="mx-2 mb-2 ml-[46px] rounded-md bg-canvas/80 border border-edge/70 p-1">
-          {(params ?? []).map((p, i) => {
-            const custom = customTypeNames.includes(p.type_name)
+        <div className="ml-[34px] mr-2 mb-2 pl-3 border-l border-edge space-y-0.5">
+          {(params ?? []).map((p) => {
             const editingP = isParamEditing(p.id)
             return (
               <div
                 key={p.id}
                 onDoubleClick={() => onEditParam(p)}
-                className={`group flex items-center gap-2 px-2 py-1 rounded transition-colors
-                  ${editingP ? 'bg-white ring-1 ring-brand-focus/40' : 'hover:bg-white'}`}
+                className={`group flex items-center justify-between gap-2 px-2 py-1 rounded-md transition-colors
+                  ${editingP ? 'bg-brand-focus/[0.06] ring-1 ring-brand-focus/40' : 'hover:bg-canvas'}`}
               >
-                <span className="w-4 text-right font-mono text-[10px] text-ink-mute/70 flex-shrink-0">{i + 1}</span>
-                <span className="font-mono text-xs text-ink truncate flex-1">{p.name}</span>
-                <span
-                  className={`px-1.5 py-px rounded font-mono text-[11px] flex-shrink-0
-                    ${custom ? 'bg-violet-50 text-violet-700' : 'bg-white text-ink-soft border border-edge'}`}
-                >
-                  {typeLabel(p)}
-                </span>
+                <div className="flex items-baseline gap-2 min-w-0 font-mono text-xs">
+                  <span className="text-brand-focus flex-shrink-0">{typeLabel(p)}</span>
+                  <span className="text-ink truncate">{p.name}</span>
+                </div>
                 <button
                   onClick={() => onEditParam(p)}
                   title="Parametreyi düzenle"
@@ -583,8 +571,7 @@ function SortableMessage({
           )}
           <button
             onClick={onAddParam}
-            className={`mt-0.5 flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors
-              ${addingParam ? 'text-brand-focus bg-white' : 'text-ink-mute hover:text-brand-focus hover:bg-white'}`}
+            className={`${dashedAdd} mt-1 h-7 text-xs font-medium ${addingParam ? '!border-brand-focus !text-brand-focus bg-brand-focus/[0.04]' : ''}`}
           >
             <Plus size={11} /> Parametre ekle
           </button>
