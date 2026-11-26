@@ -128,11 +128,16 @@ class MessageUpdate(BaseModel):
     direction: Optional[MessageDirection] = None
 
 
+class MessageReorder(BaseModel):
+    ids: List[int]   # servisteki mesaj id'leri, yeni sırasıyla
+
+
 class MessageOut(BaseModel):
     id: int
     service_id: int
     name: str
     direction: MessageDirection
+    order: int = 0
 
     model_config = {"from_attributes": True}
 

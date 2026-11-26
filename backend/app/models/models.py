@@ -127,7 +127,8 @@ class Service(Base):
 
     interface = relationship("Interface", back_populates="services")
     messages  = relationship("Message",  back_populates="service",
-                             cascade="all, delete-orphan")
+                             cascade="all, delete-orphan",
+                             order_by="[Message.order, Message.id]")
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +142,8 @@ class Message(Base):
     service_id = Column(Integer, ForeignKey("services.id"), nullable=False)
     name       = Column(String, nullable=False)
     direction  = Column(Enum(MessageDirection), nullable=False)
+    # Servis içindeki görüntüleme / üretim sırası (eşitlikte id)
+    order      = Column(Integer, default=0, nullable=False, server_default="0")
     # A_TO_B → server'dan client'a (server_is_a=True ise component_a gönderir)
     # B_TO_A → client'tan server'a
 

@@ -1,12 +1,13 @@
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
 from app.database import get_db
 from app.models.models import Interface, Message, ProjectMembership, Service, User
-from app.schemas.schemas import MessageCreate, MessageOut, MessageUpdate
+from app.schemas.schemas import MessageCreate, MessageOut, MessageReorder, MessageUpdate
 
 router = APIRouter(
     prefix="/projects/{project_id}/interfaces/{interface_id}/services/{service_id}/messages",
@@ -55,7 +56,12 @@ def list_messages(
     current_user: User = Depends(get_current_user),
 ):
     _assert_service(project_id, interface_id, service_id, current_user, db)
-    return db.query(Message).filter(Message.service_id == service_id).all()
+    return (
+        db.query(Message)
+        .filter(Message.service_id == service_id)
+        .order_by(Message.order, Message.id)
+        .all()
+    )
 
 
 @router.post("/", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
@@ -68,11 +74,35 @@ def create_message(
     current_user: User = Depends(get_current_user),
 ):
     _assert_service(project_id, interface_id, service_id, current_user, db)
-    msg = Message(service_id=service_id, name=body.name, direction=body.direction)
+    max_order = db.query(func.max(Message.order)).filter(Message.service_id == service_id).scalar()
+    msg = Message(
+        service_id=service_id, name=body.name, direction=body.direction,
+        order=(max_order + 1) if max_order is not None else 0,
+    )
     db.add(msg)
     db.commit()
     db.refresh(msg)
     return msg
+
+
+@router.put("/order", response_model=List[MessageOut])
+def reorder_messages(
+    project_id: int,
+    interface_id: int,
+    service_id: int,
+    body: MessageReorder,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Servisteki mesajların sırasını verilen id listesine göre yeniden yazar."""
+    _assert_service(project_id, interface_id, service_id, current_user, db)
+    msgs = {m.id: m for m in db.query(Message).filter(Message.service_id == service_id).all()}
+    if sorted(body.ids) != sorted(msgs):
+        raise HTTPException(status_code=400, detail="Mesaj listesi servisle uyuşmuyor")
+    for i, mid in enumerate(body.ids):
+        msgs[mid].order = i
+    db.commit()
+    return [msgs[mid] for mid in body.ids]
 
 
 @router.get("/{message_id}", response_model=MessageOut)

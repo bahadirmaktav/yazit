@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from sqlalchemy import inspect, text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
@@ -6,6 +7,19 @@ from app.routers import auth, codegen, components, interfaces, messages, paramet
 
 # Tabloları oluştur (SQLite — migration gerekmez)
 Base.metadata.create_all(bind=engine)
+
+
+def _add_missing_columns() -> None:
+    """create_all mevcut tablolara kolon eklemez; sonradan eklenen basit kolonları burada tamamla."""
+    added = {("messages", "order"): 'INTEGER NOT NULL DEFAULT 0'}
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for (table, column), ddl in added.items():
+            if table in insp.get_table_names() and column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f'ALTER TABLE {table} ADD COLUMN "{column}" {ddl}'))
+
+
+_add_missing_columns()
 
 app = FastAPI(title="IDL API", version="0.1.0")
 
