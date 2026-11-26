@@ -24,6 +24,7 @@ export default function Modal({ open, onClose, title, children, tone = 'dark' }:
 
   return (
     <div
+      role="dialog"
       className={`fixed inset-0 z-50 flex items-center justify-center px-4
         ${light ? 'bg-brand-deep/40 backdrop-blur-sm' : 'bg-black/60'}`}
       onClick={onClose}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Link2, Lock, Pencil,
-  Play, Plus, RotateCcw, Square, Trash2, Unlink, Upload, Workflow,
+  Play, Plus, RotateCcw, Square, Trash2, Unlink, Upload, Workflow, X,
 } from 'lucide-react'
 import {
   componentsApi, interfacesApi, messagesApi, parametersApi, projectsApi, scenarioEntriesApi, scenariosApi, servicesApi, typesApi,
@@ -354,6 +354,16 @@ export default function TestToolRunnerPage() {
       cancelled = true
     }
   }, [pid])
+
+  // Esc sistem senaryoları çekmecesini kapatır (açık bir modal varsa önce o kapanır)
+  useEffect(() => {
+    if (!systemPanelOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setSystemPanelOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [systemPanelOpen])
 
   // Otomatik kayıt: içeriği (ad + adımlar) son kaydedilenden farklı senaryolar debounce ile PATCH'lenir
   useEffect(() => {
@@ -1346,7 +1356,7 @@ export default function TestToolRunnerPage() {
     <div className="min-h-screen bg-canvas text-ink">
       {/* Üst bant — editörle aynı gradyan */}
       <header
-        className="relative z-30 flex items-center gap-4 h-14 px-4 flex-shrink-0 text-white
+        className="sticky top-0 z-30 flex items-center gap-4 h-14 px-4 flex-shrink-0 text-white
                    bg-[linear-gradient(150deg,#1e1b4b_0%,#2e2a78_55%,#22406e_100%)]"
       >
         <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1510,54 +1520,6 @@ export default function TestToolRunnerPage() {
             })}
           </div>
         </div>
-
-        {systemPanelOpen && (
-          <section className="mb-4 rounded-xl border border-edge bg-white shadow-[0_10px_30px_-24px_rgba(15,17,21,0.35)] overflow-hidden">
-            <div className={`flex items-center gap-2.5 px-4 h-12 ${PANEL_TONE.violet.head}`}>
-              <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Workflow size={13} /></span>
-              <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Sistem senaryoları</span>
-              <span className="h-4 w-px bg-violet-500/20" />
-              <span className="text-xs text-ink-soft truncate">
-                Bileşenler arası mesaj akışı. Bir bileşen kartına bağlanınca o bileşenin gözünden koşturulur.
-              </span>
-              <div className="ml-auto flex items-center gap-1 flex-shrink-0">
-                <button onClick={() => document.getElementById('system-scenario-import')?.click()} className={toolBtn} title="Sistem senaryolarını içe aktar">
-                  <Upload size={13} />
-                </button>
-                <input
-                  id="system-scenario-import"
-                  type="file"
-                  accept=".json,.idltest.json"
-                  className="hidden"
-                  onChange={(e) => {
-                    void importBundle(SYSTEM_OWNER, e.target.files?.[0] ?? null, 'idl-system-scenarios')
-                    e.currentTarget.value = ''
-                  }}
-                />
-                <button onClick={exportSystemScenarios} disabled={systemScenarios.length === 0} className={toolBtn} title="Sistem senaryolarını dışa aktar">
-                  <Download size={13} />
-                </button>
-              </div>
-            </div>
-            <div className="p-4 space-y-3">
-              {systemScenarios.length === 0 ? (
-                <p className="text-xs text-ink-mute">Henüz sistem senaryosu yok. Örneğin sistemin açılış akışını buradan tanımlayıp istediğin bileşen kartlarına ekleyebilirsin.</p>
-              ) : (
-                <div className="grid gap-3 lg:grid-cols-2 items-start">
-                  {systemScenarios.map((sc) => renderScenario(SYSTEM_OWNER, null, sc))}
-                </div>
-              )}
-              <button
-                onClick={() => void addScenario(SYSTEM_OWNER)}
-                disabled={systemMessages.length === 0}
-                title={systemMessages.length === 0 ? 'Projede henüz mesaj tanımlı değil' : undefined}
-                className={`${dashedAdd} h-9 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
-              >
-                <Plus size={14} /> Sistem senaryosu ekle
-              </button>
-            </div>
-          </section>
-        )}
 
         {activeComponentIds.length === 0 ? (
           <EmptyCard title="Henüz aktif bileşen seçilmedi" text="Üst banttaki “Aktif bileşenler” menüsünden test edeceğin bileşeni seç." />
@@ -1790,6 +1752,61 @@ export default function TestToolRunnerPage() {
           </div>
         </div>
       </Modal>
+
+
+      {/* Sistem senaryoları — sağdan açılan çekmece, kartların üstünde katman */}
+      <aside
+        aria-hidden={!systemPanelOpen}
+        className={`fixed top-14 right-0 bottom-0 z-20 w-full max-w-[40rem] flex flex-col bg-white border-l border-edge
+                    shadow-[-24px_0_48px_-28px_rgba(15,17,21,0.45)] transition-transform duration-200 ease-out
+                    ${systemPanelOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+      >
+        <div className={`flex items-center gap-2.5 px-4 h-12 flex-shrink-0 ${PANEL_TONE.violet.head}`}>
+          <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Workflow size={13} /></span>
+          <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Sistem senaryoları</span>
+          <span className="px-1.5 rounded-md bg-violet-500/10 text-violet-700 text-[11px] font-semibold">{systemScenarios.length}</span>
+          <div className="ml-auto flex items-center gap-1 flex-shrink-0">
+            <button onClick={() => document.getElementById('system-scenario-import')?.click()} className={toolBtn} title="Sistem senaryolarını içe aktar">
+              <Upload size={13} />
+            </button>
+            <input
+              id="system-scenario-import"
+              type="file"
+              accept=".json,.idltest.json"
+              className="hidden"
+              onChange={(e) => {
+                void importBundle(SYSTEM_OWNER, e.target.files?.[0] ?? null, 'idl-system-scenarios')
+                e.currentTarget.value = ''
+              }}
+            />
+            <button onClick={exportSystemScenarios} disabled={systemScenarios.length === 0} className={toolBtn} title="Sistem senaryolarını dışa aktar">
+              <Download size={13} />
+            </button>
+            <span className="h-4 w-px bg-violet-500/20 mx-0.5" />
+            <button onClick={() => setSystemPanelOpen(false)} className={toolBtn} title="Kapat (Esc)">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          <p className="text-xs text-ink-soft">
+            Bileşenler arası mesaj akışı. Bir bileşen kartına bağlanınca o bileşenin gözünden koşturulur.
+          </p>
+          {systemScenarios.length === 0 ? (
+            <p className="text-xs text-ink-mute">Henüz sistem senaryosu yok. Örneğin sistemin açılış akışını buradan tanımlayıp istediğin bileşen kartlarına ekleyebilirsin.</p>
+          ) : (
+            systemScenarios.map((sc) => renderScenario(SYSTEM_OWNER, null, sc))
+          )}
+          <button
+            onClick={() => void addScenario(SYSTEM_OWNER)}
+            disabled={systemMessages.length === 0}
+            title={systemMessages.length === 0 ? 'Projede henüz mesaj tanımlı değil' : undefined}
+            className={`${dashedAdd} h-9 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <Plus size={14} /> Sistem senaryosu ekle
+          </button>
+        </div>
+      </aside>
 
       <Modal
         tone="light"
