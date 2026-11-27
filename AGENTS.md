@@ -21,7 +21,8 @@ Yazit (formerly IDL Studio): define component-to-component messaging interfaces 
 
 ## Critical behavior and gotchas
 - DB schema is created via `Base.metadata.create_all()` at startup; no migration tool. It never adds/drops columns on existing tables: delete `backend/idl.db` (loses all data) or add the columns with `ALTER TABLE`.
-- Generated message type IDs are the DB `message.id` values. Recreating the DB changes them and invalidates previously generated code and exported scenario files.
+- Generated message type IDs are the DB `message.id` values. Recreating the DB changes them and invalidates previously generated code and exported scenario files. IDs are never reused: a `before_insert` listener assigns them from the `id_counters` table, because interface version snapshots store them.
+- Interface edits are drafts; only `POST .../versions/` freezes a version (contract snapshot + sha256 that includes the transitive custom types, see `backend/app/versioning/contract.py`). Project releases pick one version per interface and stay editable. Code generation still uses the live state.
 - Frontend Vite proxy strips the `/api` prefix and forwards to `http://localhost:8000` (`frontend/vite.config.ts`); keep the client base URL as `/api`.
 - Updates use `PATCH`; collection routes have a trailing slash (`POST /projects/`).
 - JWT secret comes from `IDL_SECRET_KEY` with an insecure fallback default (`backend/app/auth/jwt.py`); local dev only.

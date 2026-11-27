@@ -87,6 +87,8 @@ Project → Interface (component_a ↔ component_b)
 Project → CustomType (STRUCT | ENUM | BITFIELD, base_type) → TypeField
 Project → TestScenario (kind: SYSTEM | COMPONENT, component_id?, name, steps JSON)
 Component → ComponentScenarioEntry (scenario_id, order)   ← bileşen kartındaki senaryo listesi
+Interface → InterfaceVersion (number, contract JSON, contract_hash, note)
+Project → ProjectRelease (name, note) → ProjectReleaseEntry (interface_id → interface_version_id)
 User ↔ Project  (ProjectMembership)
 ```
 - `A_TO_B` her zaman component_a gönderir, component_b alır — modelde server/client rolü yok.
@@ -111,10 +113,24 @@ PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesa
 /projects/{id}/components/{id}/scenario-entries/{id}   ← POST {scenario_id}: senaryoyu karta bağla (COMPONENT ise yalnızca sahibine);
                                                  DELETE: yalnızca bağlantıyı kaldırır, senaryo kalır
 PUT .../scenario-entries/order                 ← {"ids": [...]} kart sırası
+/projects/{id}/interfaces/{id}/versions/       ← GET liste, POST {number?, note?} taslağı dondur (409 değişiklik yok, 422 hata / küçük numara)
+GET .../versions/draft                         ← {has_changes, suggested_number, changes, issues, affected_interfaces}
+GET .../versions/{id}                          ← snapshot (contract dahil)
+/projects/{id}/releases/{id}                   ← proje sürümleri; POST her arayüzün en güncel versiyonuyla başlar
+PUT .../releases/{id}/entries                  ← {"entries": [{interface_id, interface_version_id | null}]} (null → sürümden çıkar)
 ```
 Güncellemeler `PATCH` ile yapılır.
 
 `Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez; basit yeni kolonlar `app/main.py`'deki `_add_missing_columns()` listesine eklenirse startup'ta `ALTER TABLE` ile tamamlanır (ör. `messages.order`). Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
+
+### Versiyonlama (`backend/app/versioning/`)
+
+- Arayüz düzenlemeleri (UI'nin otomatik kayıtları dahil) **taslaktır**; versiyon yalnızca "Versiyonu kaydet" ile (`POST .../versions/`) oluşur. Versiyon düz tam sayıdır (v1, v2…); önerilen numara son + 1, kullanıcı daha büyüğünü seçip numara atlayabilir.
+- `contract.build_contract()` arayüzün sözleşmesini üretir: bileşen adları, servisler, mesajlar (ID dahil), parametreler ve arayüzün **dolaylı kullandığı custom type'ların tam tanımları**. `contract_hash` bunun kanonik JSON'unun sha256'sıdır. Ortak bir tip değişince onu kullanan her arayüz taslak durumuna düşer (`affected_interfaces`).
+- `InterfaceOut.latest_version` / `has_draft_changes` liste route'unda güncel hash ile son versiyonun hash'i karşılaştırılarak hesaplanır (hiç versiyon yoksa taslak sayılır).
+- `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, ileride el sıkışma gibi sistem mesajları için). Boş servis/arayüz yalnızca `warning`.
+- Proje sürümü kullanıcının adlandırdığı bir seçkidir: her arayüz için bir versiyon, her zaman düzenlenebilir. Editör üst bandında seçilen sürüm (yalnızca UI state'i, varsayılan en yenisi) `frontend/src/lib/versionStatus.ts` ile rozetlere çevrilir: sürümdeki versiyon güncel değilse, taslak değişiklik varsa ya da arayüz sürümde yoksa arayüz listesinde, canvas kenarında ve iki bileşen kartında amber işaret çıkar.
+- Kod üretimi şimdilik her zaman güncel halden yapılır (snapshot'tan / sürümden üretim ve el sıkışma henüz yok).
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
@@ -150,7 +166,7 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 
 Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
 
-**Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir.
+**Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir. Silinen bir mesajın ID'si tekrar verilmez: `Message` insert'inde ID `id_counters` tablosundaki sayaçtan atanır (`models.py`'deki `before_insert` listener'ı; sayaç startup'ta mevcut en büyük ID ile tohumlanır) — aksi halde eski versiyon snapshot'larındaki bir ID başka bir mesajı gösterirdi.
 
 Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` + uint reinterpret; string ve `list` 4-byte length prefix + içerik; `array` length prefix'siz sabit sayıda eleman; struct alanları tanım sırasıyla (struct'lar `#pragma pack`'siz; alanlar mesaj parametreleriyle aynı yardımcılarla yazılır, bool/string/list/array dahil); enum/bitfield `base_type` olarak.
 
