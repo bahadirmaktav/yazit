@@ -37,7 +37,7 @@ Windows'ta Python için `py` kullan (`python` değil).
 cd backend
 py -m pip install -r requirements.txt
 py -m uvicorn app.main:app --reload               # dev server on :8000 (GET /health)
-py -m scripts.create_user <username> <password>   # add a user
+py -m scripts.create_user <username> <password>   # add a user (--sample: örnek projeyi de kur)
 ```
 `create_user`'ı `py scripts/create_user.py` şeklinde çalıştırma — `app` paketi import edilemez (`ModuleNotFoundError`). `-m` ile çalıştırınca `backend/` sys.path'e girer.
 
@@ -113,7 +113,8 @@ Tüm route'lar JWT Bearer token gerektirir (`/auth/login`, `/auth/register`, `/a
 ```
 /auth/...
 POST /auth/register                            ← {username, password} → {access_token}; 409 ad alınmış (büyük/küçük harf duyarsız), 403 kayıt kapalı.
-                                                 Yeni kullanıcıya `app/samples/autonomous_robot.py` örnek projeyi kurar (v1'ler + "1.0.0" sürümü + senaryolar; ~16 mesaj ID'si harcar)
+                                                 Yeni kullanıcıya `app/samples/autonomous_robot.py` örnek projeyi kurar (tüm tip/parametre türleri, versiyon geçmişi,
+                                                 4 proje sürümü, Control'da taslak, bileşen + sistem senaryoları; ~25 mesaj ID'si harcar)
 GET /auth/config                               ← {registration_enabled} (YAZIT_ALLOW_REGISTRATION=0 kapatır; giriş sayfası kayıt bağlantısını buna göre gösterir)
 /auth/tokens/{id}                              ← kişisel erişim token'ları: GET liste, POST {name, read_only} (düz `token` yalnızca bu cevapta), DELETE iptal; yalnızca oturum JWT'siyle
 GET /users/?q=                                 ← üye seçici için aktif kullanıcı adı önerileri [{id, username}]
