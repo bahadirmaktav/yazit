@@ -33,33 +33,51 @@ py demo/autonomous-robot/seed.py                                  # --url / --us
 
 `seed.py` creates the project and writes two files next to it, both gitignored because message IDs come from the local database:
 
-- `robot-scenarios.idltest.json`: Test Tool scenarios for the Robot component
+- `robot-scenarios.idltest.json`: the Robot component scenarios as an importable file
 - `message-ids.json`: message IDs used by `mock_robot.py`
 
 Re-run `seed.py` after resetting the database. It refuses to run if the project already exists.
 
-## Running the Test Tool scenarios
-
-The scenarios test **Robot** as the real component, and the agent plays GroundStation. `mock_robot.py` stands in for a real Robot build:
+Then write the Test Tool scenarios into the database:
 
 ```bash
-py demo/autonomous-robot/mock_robot.py          # TCP server on 127.0.0.1:9000
+py demo/autonomous-robot/seed_scenarios.py          # --reset replaces the project's existing scenarios
+```
+
+It adds the five Robot scenarios below as Robot component scenarios (on the Robot card) and three system scenarios to the scenario library. Message IDs are read from the project, so it works with any database.
+
+## Running the Test Tool scenarios
+
+The scenarios test **Robot** as the real component; the agent plays GroundStation and Camera. `mock_robot.py` stands in for a real Robot build:
+
+```bash
+py demo/autonomous-robot/mock_robot.py          # GroundStation link on 127.0.0.1:9000, Camera link on 127.0.0.1:9001
 cd test-agent && npm start                      # ws://127.0.0.1:8787
 ```
 
 In the UI:
 
-1. Open the project, then **Test Tool**, and mark **Robot** as active.
-2. In Robot's connection settings, set the GroundStation link to role `CLIENT` (the simulated GroundStation connects to the Robot server), host `127.0.0.1`, port `9000`.
-3. Connect to the agent, then import `robot-scenarios.idltest.json` on the Robot card.
-4. Run the scenarios.
+1. Open the project, then **Test Tool**, and mark only **Robot** as active.
+2. In Robot's connection settings, set both links to role `CLIENT` (the simulated peers connect to the Robot servers), host `127.0.0.1`: GroundStation port `9000`, Camera port `9001`.
+3. Connect to the agent and run the scenarios on the Robot card.
 
-| Scenario | Expected |
-|---|---|
-| 1 - Ping / Pong | pass |
-| 2 - Switch to autonomous and move to target (nested struct telemetry) | pass |
-| 3 - Follow path (`list<Pose>`) | pass |
-| 4 - Emergency stop and error report (`bool`, `uint16`, `string`) | pass |
-| 5 - Intentional FAIL | fail on `Pong.seq`: expected 8, got 7 |
+| Scenario | Kind | Expected |
+|---|---|---|
+| 1 - Ping / Pong | Robot | pass |
+| 2 - Switch to autonomous and move to target (nested struct telemetry) | Robot | pass |
+| 3 - Follow path (`list<Pose>`) | Robot | pass |
+| 4 - Emergency stop and error report (`bool`, `uint16`, `string`) | Robot | pass |
+| 5 - Intentional FAIL | Robot | fail on `Pong.seq`: expected 8, got 7 |
+| Boot flow | System, on the Robot card | pass: 4 of 6 steps run over two links; the 2 GroundStation ↔ Camera steps are skipped (eye icon shows them) |
+| Obstacle while moving | System, on the Robot card | pass: 5 steps across GroundStation and Camera links (`list<uint8>`, `int16[4]`) |
+| Video stream | System, library only | GroundStation ↔ Camera only; add it to the Robot card with **Add from library** to see all 4 steps skipped |
+
+Things to try with the library (**Scenarios** in the top bar):
+
+- Mark **Camera** active as well: the Robot ↔ Camera steps of the system scenarios become skipped on the Robot card (both sides are real), and the Camera card can link the same system scenarios from its own point of view.
+- Remove a scenario from the Robot card (unlink icon): it stays in the library marked "not on a card", and **Add from library** brings it back.
+- Edit a system scenario in the library: every card it is linked to picks up the change.
+
+`robot-scenarios.idltest.json` still holds the five Robot scenarios for trying import; importing adds copies next to the existing ones.
 
 Enum values in `IN` steps and inside structs are numeric (`2` = Autonomous), because the agent resolves enum names only for top-level `OUT` params.
