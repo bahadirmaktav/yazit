@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
 from app.routers import (
-    auth, codegen, components, interfaces, members, messages, parameters, projects, releases,
+    auth, codegen, components, interfaces, mcp, members, messages, parameters, projects, releases,
     scenarios, services, tokens, types, users, versions,
 )
 
@@ -87,6 +87,7 @@ app.include_router(codegen.router)
 app.include_router(scenarios.router)
 app.include_router(versions.router)
 app.include_router(releases.router)
+app.include_router(mcp.router)
 
 
 @app.get("/health")

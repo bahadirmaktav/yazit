@@ -59,6 +59,18 @@ def get_draft(
     return draft_info(iface, db)
 
 
+@router.get("/live")
+def get_live_contract(
+    project_id: int,
+    interface_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Güncel (kaydedilmemiş olabilir) sözleşme — snapshot'larla aynı biçim. MCP / betikler için."""
+    iface = _get_interface(project_id, interface_id, current_user, db)
+    return build_contract(iface, project_custom_types(project_id, db))
+
+
 @router.get("/discard", response_model=DiscardPreviewOut)
 def get_discard_preview(
     project_id: int,
