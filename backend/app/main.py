@@ -14,7 +14,11 @@ Base.metadata.create_all(bind=engine)
 
 def _add_missing_columns() -> None:
     """create_all mevcut tablolara kolon eklemez; sonradan eklenen basit kolonları burada tamamla."""
-    added = {("messages", "order"): 'INTEGER NOT NULL DEFAULT 0'}
+    added = {
+        ("messages", "order"): 'INTEGER NOT NULL DEFAULT 0',
+        # Rol öncesi üyelikler projeyi yaratan kişiye aitti → sahip
+        ("project_memberships", "role"): "VARCHAR(6) NOT NULL DEFAULT 'OWNER'",
+    }
     insp = inspect(engine)
     with engine.begin() as conn:
         for (table, column), ddl in added.items():

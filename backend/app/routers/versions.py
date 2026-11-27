@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
-from app.models.models import Interface, InterfaceVersion, ProjectMembership, User
+from app.models.models import Interface, InterfaceVersion, ProjectRole, User
 from app.schemas.schemas import (
     DiscardPreviewOut, InterfaceDraftOut, InterfaceVersionCreate, InterfaceVersionDetail,
     InterfaceVersionOut, VersionCompareOut,
@@ -22,12 +23,11 @@ router = APIRouter(
 )
 
 
-def _get_interface(project_id: int, interface_id: int, user: User, db: Session) -> Interface:
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+def _get_interface(
+    project_id: int, interface_id: int, user: User, db: Session,
+    min_role: ProjectRole = ProjectRole.VIEWER,
+) -> Interface:
+    require_project_role(project_id, user, db, min_role)
     iface = db.query(Interface).filter(
         Interface.id == interface_id, Interface.project_id == project_id
     ).first()
@@ -82,7 +82,7 @@ def discard_changes(
     current_user: User = Depends(get_current_user),
 ):
     """Güncel hali son versiyonun snapshot'ına döndürür. Dönen değer: geri alınanlar."""
-    iface = _get_interface(project_id, interface_id, current_user, db)
+    iface = _get_interface(project_id, interface_id, current_user, db, ProjectRole.EDITOR)
     try:
         preview = discard_preview(iface, db)
     except LookupError as e:
@@ -154,7 +154,7 @@ def create_version(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    iface = _get_interface(project_id, interface_id, current_user, db)
+    iface = _get_interface(project_id, interface_id, current_user, db, ProjectRole.EDITOR)
     draft = draft_info(iface, db)
 
     if not draft["has_changes"]:

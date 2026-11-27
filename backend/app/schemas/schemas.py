@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, field_serializer, field_validator
 
-from app.models.models import CustomTypeKind, MessageDirection, ScenarioKind
+from app.models.models import CustomTypeKind, MessageDirection, ProjectRole, ScenarioKind
 
 
 def _iso_utc(v: datetime) -> str:
@@ -40,9 +40,32 @@ class UserOut(BaseModel):
 # Project
 # ---------------------------------------------------------------------------
 
+class UserSummary(BaseModel):
+    id: int
+    username: str
+
+    model_config = {"from_attributes": True}
+
+
+class MemberAdd(BaseModel):
+    user_id: int
+    role: ProjectRole = ProjectRole.VIEWER
+
+
+class MemberUpdate(BaseModel):
+    role: ProjectRole
+
+
+class MemberOut(BaseModel):
+    user_id: int
+    username: str
+    role: ProjectRole
+
+
 class ProjectCreate(BaseModel):
     name: str
     description: str = ""
+    members: List[MemberAdd] = []  # oluşturan kişi her zaman OWNER olarak eklenir
 
 
 class ProjectUpdate(BaseModel):
@@ -54,8 +77,7 @@ class ProjectOut(BaseModel):
     id: int
     name: str
     description: str
-
-    model_config = {"from_attributes": True}
+    my_role: ProjectRole  # isteği yapan kullanıcının bu projedeki rolü
 
 
 # ---------------------------------------------------------------------------

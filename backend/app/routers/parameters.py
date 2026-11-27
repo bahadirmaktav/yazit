@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
 from app.models.models import (
-    Interface, Message, Parameter, ProjectMembership, Service, User
+    Interface, Message, Parameter, ProjectRole, Service, User
 )
 from app.schemas.schemas import ParameterCreate, ParameterOut, ParameterUpdate
 
@@ -23,11 +24,7 @@ def _assert_message(
     project_id: int, interface_id: int, service_id: int, message_id: int,
     user: User, db: Session,
 ) -> Message:
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    require_project_role(project_id, user, db, min_role)
 
     if not db.query(Interface).filter(
         Interface.id == interface_id, Interface.project_id == project_id
@@ -73,7 +70,7 @@ def create_parameter(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_message(project_id, interface_id, service_id, message_id, current_user, db)
+    _assert_message(project_id, interface_id, service_id, message_id, current_user, db, ProjectRole.EDITOR)
     param = Parameter(
         message_id=message_id,
         name=body.name,
@@ -96,7 +93,7 @@ def update_parameter(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_message(project_id, interface_id, service_id, message_id, current_user, db)
+    _assert_message(project_id, interface_id, service_id, message_id, current_user, db, ProjectRole.EDITOR)
     param = _get_param_or_404(param_id, message_id, db)
     if body.name is not None:
         param.name = body.name
@@ -119,7 +116,7 @@ def delete_parameter(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_message(project_id, interface_id, service_id, message_id, current_user, db)
+    _assert_message(project_id, interface_id, service_id, message_id, current_user, db, ProjectRole.EDITOR)
     param = _get_param_or_404(param_id, message_id, db)
     db.delete(param)
     db.commit()

@@ -4,21 +4,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
-from app.models.models import Component, ProjectMembership, User
+from app.models.models import Component, ProjectRole, User
 from app.schemas.schemas import ComponentCreate, ComponentOut, ComponentUpdate
 
 router = APIRouter(prefix="/projects/{project_id}/components", tags=["components"])
 
 
-def _assert_member(project_id: int, user: User, db: Session):
-    m = db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first()
-    if not m:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Proje bulunamadı")
+def _assert_member(project_id: int, user: User, db: Session, min_role: ProjectRole = ProjectRole.VIEWER):
+    require_project_role(project_id, user, db, min_role)
 
 
 def _get_component_or_404(component_id: int, project_id: int, db: Session) -> Component:
@@ -49,7 +44,7 @@ def create_component(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     component = Component(project_id=project_id, name=body.name)
     db.add(component)
     db.commit()
@@ -76,7 +71,7 @@ def update_component(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     component = _get_component_or_404(component_id, project_id, db)
     if body.name is not None:
         component.name = body.name
@@ -92,7 +87,7 @@ def delete_component(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     component = _get_component_or_404(component_id, project_id, db)
     db.delete(component)
     db.commit()

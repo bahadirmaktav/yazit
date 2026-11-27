@@ -3,9 +3,10 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.codegen.generator import generate_preview, generate_zip
 from app.database import get_db
-from app.models.models import Component, CustomType, Interface, ProjectMembership, User
+from app.models.models import Component, CustomType, Interface, User
 
 router = APIRouter(prefix="/projects/{project_id}/components", tags=["codegen"])
 
@@ -17,11 +18,7 @@ def generate_code(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == current_user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    require_project_role(project_id, current_user, db)
 
     component = db.query(Component).filter(
         Component.id == component_id,
@@ -64,11 +61,7 @@ def preview_code(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == current_user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    require_project_role(project_id, current_user, db)
 
     component = db.query(Component).filter(
         Component.id == component_id,

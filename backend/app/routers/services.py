@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
-from app.models.models import Interface, ProjectMembership, Service, User
+from app.models.models import Interface, ProjectRole, Service, User
 from app.schemas.schemas import ServiceCreate, ServiceOut, ServiceUpdate
 
 router = APIRouter(
@@ -14,13 +15,11 @@ router = APIRouter(
 )
 
 
-def _assert_interface(project_id: int, interface_id: int, user: User, db: Session) -> Interface:
-    m = db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+def _assert_interface(
+    project_id: int, interface_id: int, user: User, db: Session,
+    min_role: ProjectRole = ProjectRole.VIEWER,
+) -> Interface:
+    require_project_role(project_id, user, db, min_role)
 
     iface = db.query(Interface).filter(
         Interface.id == interface_id,
@@ -60,7 +59,7 @@ def create_service(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_interface(project_id, interface_id, current_user, db)
+    _assert_interface(project_id, interface_id, current_user, db, ProjectRole.EDITOR)
     svc = Service(
         interface_id=interface_id,
         name=body.name,
@@ -92,7 +91,7 @@ def update_service(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_interface(project_id, interface_id, current_user, db)
+    _assert_interface(project_id, interface_id, current_user, db, ProjectRole.EDITOR)
     svc = _get_service_or_404(service_id, interface_id, db)
     if body.name is not None:
         svc.name = body.name
@@ -109,7 +108,7 @@ def delete_service(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_interface(project_id, interface_id, current_user, db)
+    _assert_interface(project_id, interface_id, current_user, db, ProjectRole.EDITOR)
     svc = _get_service_or_404(service_id, interface_id, db)
     db.delete(svc)
     db.commit()

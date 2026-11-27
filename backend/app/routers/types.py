@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
-from app.models.models import CustomType, ProjectMembership, TypeField, User
+from app.models.models import CustomType, ProjectRole, TypeField, User
 from app.schemas.schemas import (
     CustomTypeCreate, CustomTypeOut, CustomTypeUpdate,
     TypeFieldCreate, TypeFieldOut, TypeFieldUpdate,
@@ -14,12 +15,8 @@ from app.schemas.schemas import (
 router = APIRouter(prefix="/projects/{project_id}/types", tags=["types"])
 
 
-def _assert_member(project_id: int, user: User, db: Session):
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+def _assert_member(project_id: int, user: User, db: Session, min_role: ProjectRole = ProjectRole.VIEWER):
+    require_project_role(project_id, user, db, min_role)
 
 
 def _get_type_or_404(type_id: int, project_id: int, db: Session) -> CustomType:
@@ -52,7 +49,7 @@ def create_type(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     ct = CustomType(project_id=project_id, name=body.name, kind=body.kind, base_type=body.base_type)
     db.add(ct)
     db.commit()
@@ -79,7 +76,7 @@ def update_type(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     ct = _get_type_or_404(type_id, project_id, db)
     if body.name is not None:
         ct.name = body.name
@@ -95,7 +92,7 @@ def delete_type(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     ct = _get_type_or_404(type_id, project_id, db)
     db.delete(ct)
     db.commit()
@@ -125,7 +122,7 @@ def create_field(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     _get_type_or_404(type_id, project_id, db)
     field = TypeField(
         custom_type_id=type_id,
@@ -153,7 +150,7 @@ def update_field(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     _get_type_or_404(type_id, project_id, db)
     field = db.query(TypeField).filter(
         TypeField.id == field_id, TypeField.custom_type_id == type_id
@@ -190,7 +187,7 @@ def delete_field(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     _get_type_or_404(type_id, project_id, db)
     field = db.query(TypeField).filter(
         TypeField.id == field_id, TypeField.custom_type_id == type_id

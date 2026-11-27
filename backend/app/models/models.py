@@ -30,6 +30,12 @@ class CustomTypeKind(str, enum.Enum):
     BITFIELD  = "BITFIELD"
 
 
+class ProjectRole(str, enum.Enum):
+    VIEWER = "VIEWER"  # salt okuma (Test Tool'da senaryolar serbest)
+    EDITOR = "EDITOR"  # okuma + tasarım düzenleme
+    OWNER  = "OWNER"   # ek olarak proje ayarları ve üye yönetimi
+
+
 class ScenarioKind(str, enum.Enum):
     SYSTEM    = "SYSTEM"     # proje geneli mesaj akışı (Gönderen → Alıcı)
     COMPONENT = "COMPONENT"  # tek bileşenin gözünden IN/OUT adımları
@@ -82,6 +88,7 @@ class ProjectMembership(Base):
     id         = Column(Integer, primary_key=True)
     user_id    = Column(Integer, ForeignKey("users.id"),    nullable=False)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    role       = Column(Enum(ProjectRole), nullable=False, default=ProjectRole.OWNER)
 
     __table_args__ = (UniqueConstraint("user_id", "project_id"),)
 

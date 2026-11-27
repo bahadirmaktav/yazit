@@ -5,8 +5,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
-from app.models.models import Interface, Message, ProjectMembership, Service, User
+from app.models.models import Interface, Message, ProjectRole, Service, User
 from app.schemas.schemas import MessageCreate, MessageOut, MessageReorder, MessageUpdate
 
 router = APIRouter(
@@ -16,13 +17,10 @@ router = APIRouter(
 
 
 def _assert_service(
-    project_id: int, interface_id: int, service_id: int, user: User, db: Session
+    project_id: int, interface_id: int, service_id: int, user: User, db: Session,
+    min_role: ProjectRole = ProjectRole.VIEWER,
 ) -> Service:
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    require_project_role(project_id, user, db, min_role)
 
     iface = db.query(Interface).filter(
         Interface.id == interface_id, Interface.project_id == project_id
@@ -73,7 +71,7 @@ def create_message(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_service(project_id, interface_id, service_id, current_user, db)
+    _assert_service(project_id, interface_id, service_id, current_user, db, ProjectRole.EDITOR)
     max_order = db.query(func.max(Message.order)).filter(Message.service_id == service_id).scalar()
     msg = Message(
         service_id=service_id, name=body.name, direction=body.direction,
@@ -95,7 +93,7 @@ def reorder_messages(
     current_user: User = Depends(get_current_user),
 ):
     """Servisteki mesajların sırasını verilen id listesine göre yeniden yazar."""
-    _assert_service(project_id, interface_id, service_id, current_user, db)
+    _assert_service(project_id, interface_id, service_id, current_user, db, ProjectRole.EDITOR)
     msgs = {m.id: m for m in db.query(Message).filter(Message.service_id == service_id).all()}
     if sorted(body.ids) != sorted(msgs):
         raise HTTPException(status_code=400, detail="Mesaj listesi servisle uyuşmuyor")
@@ -128,7 +126,7 @@ def update_message(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_service(project_id, interface_id, service_id, current_user, db)
+    _assert_service(project_id, interface_id, service_id, current_user, db, ProjectRole.EDITOR)
     msg = _get_message_or_404(message_id, service_id, db)
     if body.name is not None:
         msg.name = body.name
@@ -148,7 +146,7 @@ def delete_message(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_service(project_id, interface_id, service_id, current_user, db)
+    _assert_service(project_id, interface_id, service_id, current_user, db, ProjectRole.EDITOR)
     msg = _get_message_or_404(message_id, service_id, db)
     db.delete(msg)
     db.commit()

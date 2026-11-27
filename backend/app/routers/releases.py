@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
 from app.models.models import (
-    _utcnow, Interface, InterfaceVersion, ProjectMembership, ProjectRelease, ProjectReleaseEntry, User,
+    _utcnow, Interface, InterfaceVersion, ProjectRelease, ProjectReleaseEntry, ProjectRole, User,
 )
 from app.schemas.schemas import (
     ProjectReleaseCreate, ProjectReleaseOut, ProjectReleaseUpdate, ReleaseEntriesUpdate,
@@ -16,12 +17,11 @@ from app.versioning.service import latest_version
 router = APIRouter(prefix="/projects/{project_id}/releases", tags=["releases"])
 
 
-def _assert_member(project_id: int, user: User, db: Session) -> None:
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+def _assert_member(
+    project_id: int, user: User, db: Session,
+    min_role: ProjectRole = ProjectRole.VIEWER,
+) -> None:
+    require_project_role(project_id, user, db, min_role)
 
 
 def _get_release(project_id: int, release_id: int, db: Session) -> ProjectRelease:
@@ -91,7 +91,7 @@ def create_release(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     r = ProjectRelease(
         project_id=project_id,
         name=_assert_unique_name(project_id, body.name, db),
@@ -127,7 +127,7 @@ def update_release(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     r = _get_release(project_id, release_id, db)
     if body.name is not None:
         r.name = _assert_unique_name(project_id, body.name, db, exclude_id=r.id)
@@ -145,7 +145,7 @@ def delete_release(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     db.delete(_get_release(project_id, release_id, db))
     db.commit()
 
@@ -158,7 +158,7 @@ def update_entries(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _assert_member(project_id, current_user, db)
+    _assert_member(project_id, current_user, db, ProjectRole.EDITOR)
     r = _get_release(project_id, release_id, db)
     by_iface = {e.interface_id: e for e in r.entries}
 

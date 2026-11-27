@@ -6,9 +6,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
+from app.auth.permissions import require_project_role
 from app.database import get_db
 from app.models.models import (
-    Component, ComponentScenarioEntry, ProjectMembership, ScenarioKind, TestScenario, User,
+    Component, ComponentScenarioEntry, ScenarioKind, TestScenario, User,
 )
 from app.schemas.schemas import (
     ScenarioEntryCreate, ScenarioEntryOut, ScenarioEntryReorder,
@@ -19,11 +20,8 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["scenarios"])
 
 
 def _assert_member(project_id: int, user: User, db: Session):
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    # Test Tool senaryoları okuyucular dahil tüm üyelere açık
+    require_project_role(project_id, user, db)
 
 
 def _get_component_or_404(component_id: int, project_id: int, db: Session) -> Component:
