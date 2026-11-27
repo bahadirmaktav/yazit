@@ -89,20 +89,22 @@ Project → TestScenario (kind: SYSTEM | COMPONENT, component_id?, name, steps J
 Component → ComponentScenarioEntry (scenario_id, order)   ← bileşen kartındaki senaryo listesi
 Interface → InterfaceVersion (number, contract JSON, contract_hash, note)
 Project → ProjectRelease (name, note) → ProjectReleaseEntry (interface_id → interface_version_id)
-User ↔ Project  (ProjectMembership)
+User ↔ Project  (ProjectMembership: role VIEWER | EDITOR | OWNER)
 ```
 - `A_TO_B` her zaman component_a gönderir, component_b alır — modelde server/client rolü yok.
 - `collection_kind`: `null` (skalar) | `"list"` | `"array"` (`array_size` zorunlu). Hem `Parameter` hem `TypeField` için geçerli.
 - `TypeField`: STRUCT için `type_name` + opsiyonel `default_value` (C++ literal), ENUM için `int_value`, BITFIELD için `bit_width` (1–64).
 - ENUM/BITFIELD'ın wire tipi `base_type` (default `uint8`).
 - Primitif tip adları: `uint8..uint64`, `int8..int64`, `float`, `double`, `bool`, `string`.
-- Kullanıcı yalnızca `ProjectMembership` kaydı olan projeleri görür; diğerleri 404 döner.
+- Kullanıcı yalnızca `ProjectMembership` kaydı olan projeleri görür; diğerleri 404 döner. Yetkiler için aşağıdaki "Proje yetkileri".
 - `TestScenario.steps` backend için opak JSON'dur (biçimi Test Tool belirler). COMPONENT senaryosu oluşturulunca sahibine `ComponentScenarioEntry` otomatik açılır ve yalnızca sahibinin kartına bağlanabilir; SYSTEM senaryosu birden çok karta bağlanabilir. Entry silmek senaryoyu silmez. Bileşen silinince kendi senaryoları ve girişleri, sistem senaryosu silinince girişleri cascade ile silinir.
 
 ### API Layout
 Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). URL yapısı (koleksiyon route'ları trailing slash'lı, ör. `POST /projects/`):
 ```
 /auth/...
+GET /users/?q=                                 ← üye seçici için aktif kullanıcı adı önerileri [{id, username}]
+/projects/{id}/members/{user_id}               ← GET liste (tüm üyeler); POST {user_id, role}, PATCH {role}, DELETE yalnızca OWNER
 /projects/{id}/components/{id}
 /projects/{id}/interfaces/{id}/services/{id}/messages/{id}/parameters/{id}
 /projects/{id}/types/{id}/fields/{id}
@@ -122,9 +124,9 @@ GET .../versions/{id}                          ← snapshot (contract dahil)
 /projects/{id}/releases/{id}                   ← proje sürümleri; POST her arayüzün en güncel versiyonuyla başlar
 PUT .../releases/{id}/entries                  ← {"entries": [{interface_id, interface_version_id | null}]} (null → sürümden çıkar)
 ```
-Güncellemeler `PATCH` ile yapılır.
+Güncellemeler `PATCH` ile yapılır. `POST /projects/` opsiyonel `members: [{user_id, role}]` alır; `ProjectOut.my_role` isteği yapanın rolüdür.
 
-`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez; basit yeni kolonlar `app/main.py`'deki `_add_missing_columns()` listesine eklenirse startup'ta `ALTER TABLE` ile tamamlanır (ör. `messages.order`). Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
+`Base.metadata.create_all()` startup'ta çalışır — migration aracı yok. Yeni tablo oluşturulur ama mevcut tabloya kolon eklenmez/silinmez; basit yeni kolonlar `app/main.py`'deki `_add_missing_columns()` listesine eklenirse startup'ta `ALTER TABLE` ile tamamlanır (ör. `messages.order`, `project_memberships.role` — eski üyelikler `OWNER` olur). Schema değişikliğinde ya `backend/idl.db` silinir (tüm veri gider) ya da eksik kolonlar elle `ALTER TABLE ... ADD COLUMN` ile eklenir. `backend/scripts/migrate_*.py` eski tek seferlik örneklerdir.
 
 ### Versiyonlama (`backend/app/versioning/`)
 
@@ -136,6 +138,20 @@ Güncellemeler `PATCH` ile yapılır.
 - Proje sürümü kullanıcının adlandırdığı bir seçkidir: her arayüz için bir versiyon, her zaman düzenlenebilir. Editör üst bandında seçilen sürüm (yalnızca UI state'i, varsayılan en yenisi) `frontend/src/lib/versionStatus.ts` ile rozetlere çevrilir: sürümdeki versiyon güncel değilse, taslak değişiklik varsa ya da arayüz sürümde yoksa arayüz listesinde, canvas kenarında ve iki bileşen kartında amber işaret çıkar.
 - Zamanlar API'de UTC `...Z` döner (SQLite tz saklamaz).
 - Kod üretimi her zaman güncel halden yapılır (sürümden üretim yok). Üretilen koda handshake için versiyon ve hash'in ilk 8 baytı gömülür (aşağıda "Arayüz handshake'i"); `InterfaceOut.contract_hash` tam hash'i döner. Hash bileşen/arayüz/mesaj ID'lerini de içerdiği için başka bir DB'de kurulan aynı görünümlü proje farklı hash verir.
+
+### Proje yetkileri (`backend/app/auth/permissions.py`)
+
+Roller sıralıdır: `VIEWER < EDITOR < OWNER`. Tüm router'lar `require_project_role(project_id, user, db, min_role)` kullanır — üye değilse 404, rol yetersizse 403.
+
+| İşlem | En az |
+|---|---|
+| Tüm GET'ler, kod önizleme/indirme, versiyon geçmişi/karşılaştırma, geri alma önizlemesi | VIEWER |
+| Test senaryoları ve scenario-entries (oluştur/düzenle/sil/sırala) | VIEWER |
+| Bileşen, arayüz, servis, mesaj, parametre, tip; versiyon kaydı, taslağı geri alma; proje sürümleri | EDITOR |
+| Proje adı/açıklaması, projeyi silme, üye ekle/rol değiştir/çıkar | OWNER |
+
+- Projeyi oluşturan her zaman OWNER olur. Son OWNER'ın rolü düşürülemez / silinemez (409).
+- Frontend: `lib/roles.ts` (`canEditDesign`, `isOwner`, etiketler); `components/projects/MembersEditor.tsx` proje oluşturma/düzenleme modallarında ve editör üst bandındaki "Üyeler" diyalogunda kullanılır. Okuyucuda editör salt-okunurdur (`RightPanel` / `TypesPanel` / `ReleasesModal` `readOnly` prop'u); Test Tool sayfası rolden bağımsızdır.
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
@@ -151,6 +167,7 @@ bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitin
 - `src/pages/TestToolRunnerPage.tsx` — test aracı: aktif bileşen seçimi, bağlantı ayarları, senaryo/adım editörü, run kontrolü, event log
 - `src/components/canvas/` — React Flow custom node (`ComponentNode`), edge (`InterfaceEdge`), `CustomMiniMap`
 - `src/components/panels/` — `RightPanel` (servis/mesaj/parametre ağacı + sağda ekleme/düzenleme inspector'ı, `@dnd-kit` ile mesaj sıralama), `TypesPanel` (struct/enum/bitfield), `CodePreviewPanel`, `TestToolPanel` (runner sayfasına giriş)
+- `src/components/projects/MembersEditor.tsx` — üye arama + rol seçimi
 - `src/components/ui/` — `Modal`, `ContextMenu`
 
 Vite dev proxy: `/api/*` → `http://localhost:8000/*` (prefix'i soyar).
