@@ -8,11 +8,13 @@ from app.auth.jwt import get_current_user
 from app.database import get_db
 from app.models.models import Interface, InterfaceVersion, ProjectMembership, User
 from app.schemas.schemas import (
-    InterfaceDraftOut, InterfaceVersionCreate, InterfaceVersionDetail, InterfaceVersionOut,
-    VersionCompareOut,
+    DiscardPreviewOut, InterfaceDraftOut, InterfaceVersionCreate, InterfaceVersionDetail,
+    InterfaceVersionOut, VersionCompareOut,
 )
 from app.versioning.contract import build_contract, canonical_json, diff_contracts
-from app.versioning.service import draft_info, project_custom_types
+from app.versioning.service import (
+    RestoreError, discard_preview, draft_info, latest_version, project_custom_types, restore_interface,
+)
 
 # Versiyon numarası el sıkışmada uint16 olarak gider; 0 taslağı belirtir
 MAX_VERSION_NUMBER = 0xFFFF
@@ -58,6 +60,45 @@ def get_draft(
 ):
     iface = _get_interface(project_id, interface_id, current_user, db)
     return draft_info(iface, db)
+
+
+@router.get("/discard", response_model=DiscardPreviewOut)
+def get_discard_preview(
+    project_id: int,
+    interface_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Kaydedilmemiş değişiklikleri geri almanın etkisi: geri alınacaklar, etkilenen arayüzler."""
+    iface = _get_interface(project_id, interface_id, current_user, db)
+    try:
+        return discard_preview(iface, db)
+    except LookupError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post("/discard", response_model=DiscardPreviewOut)
+def discard_changes(
+    project_id: int,
+    interface_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Güncel hali son versiyonun snapshot'ına döndürür. Dönen değer: geri alınanlar."""
+    iface = _get_interface(project_id, interface_id, current_user, db)
+    try:
+        preview = discard_preview(iface, db)
+    except LookupError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if not preview["has_changes"]:
+        raise HTTPException(status_code=409, detail="Geri alınacak değişiklik yok")
+    try:
+        restore_interface(iface, latest_version(iface), db)
+    except RestoreError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return preview
 
 
 @router.get("/compare", response_model=VersionCompareOut)

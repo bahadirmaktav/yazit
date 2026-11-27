@@ -9,9 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.codegen.generator import InterfaceSource
-from app.models.models import Component, CustomType, Interface, InterfaceVersion, ProjectRelease
+from app.models.models import (
+    Component, CustomType, CustomTypeKind, Interface, InterfaceVersion, Message, MessageDirection,
+    Parameter, ProjectRelease, Service, TypeField,
+)
 from app.versioning.contract import (
-    build_contract, changed_shared_types, contract_hash, contract_type_names,
+    _type_entry, build_contract, changed_shared_types, contract_hash, contract_type_names,
     diff_contracts, validate_interface,
 )
 
@@ -146,3 +149,119 @@ def codegen_sources(
     }
     return {"sources": sources, "source": source, "interfaces": summary,
             "skipped": skipped, "manifest": manifest}
+
+
+# ---------------------------------------------------------------------------
+# Taslağı geri alma
+# ---------------------------------------------------------------------------
+
+class RestoreError(Exception):
+    """Snapshot güncel hale uygulanamadı (mesaj ID'si başka yerde, hash tutmadı vb.)."""
+
+
+def _types_to_restore(snapshot: Dict[str, Any], custom_types: List[CustomType]) -> List[str]:
+    """Snapshot'taki tanımından farklı olan ya da projede artık olmayan tipler."""
+    by_name = {ct.name: ct for ct in custom_types}
+    return [t["name"] for t in snapshot["types"]
+            if t["name"] not in by_name or _type_entry(by_name[t["name"]]) != t]
+
+
+def discard_preview(iface: Interface, db: Session) -> Dict[str, Any]:
+    """Güncel hali son versiyona döndürmenin etkisi (DB'ye dokunmaz)."""
+    latest = latest_version(iface)
+    if latest is None:
+        raise LookupError("Bu arayüzün kaydedilmiş bir versiyonu yok")
+    custom_types = project_custom_types(iface.project_id, db)
+    snapshot = json.loads(latest.contract)
+    live = build_contract(iface, custom_types)
+
+    types = set(_types_to_restore(snapshot, custom_types))
+    renamed = {
+        comp.id: (comp.name, snapshot[side]["name"])
+        for side, comp in (("component_a", iface.component_a), ("component_b", iface.component_b))
+        if comp.name != snapshot[side]["name"]
+    }
+
+    affected = []
+    others = db.query(Interface).filter(
+        Interface.project_id == iface.project_id, Interface.id != iface.id
+    ).order_by(Interface.id).all()
+    for other in others:
+        reasons = []
+        shared = sorted(types & contract_type_names(build_contract(other, custom_types)))
+        if shared:
+            reasons.append(f"{', '.join(shared)} tipi eski tanımına döner")
+        for cid in (other.component_a_id, other.component_b_id):
+            if cid in renamed:
+                reasons.append(f"{renamed[cid][0]} bileşeninin adı {renamed[cid][1]} olur")
+        if reasons:
+            affected.append({"id": other.id, "name": other.name, "reasons": reasons})
+
+    return {
+        "version": latest.number,
+        "has_changes": latest.contract_hash != contract_hash(live),
+        "changes": diff_contracts(snapshot, live),
+        "restored_types": sorted(types),
+        "affected_interfaces": affected,
+    }
+
+
+def restore_interface(iface: Interface, version: InterfaceVersion, db: Session) -> None:
+    """Arayüzün güncel halini version snapshot'ına döndürür (commit çağıranda).
+
+    Servis/mesaj/parametreler baştan yazılır; mesajlar snapshot'taki ID'leriyle geri
+    gelir (senaryolar ve üretilmiş kod aynı ID'leri kullanır). Snapshot'taki tipler
+    projede adlarıyla eşlenip tanımları geri yazılır (yoksa oluşturulur); başka
+    tiplere dokunulmaz. Bileşen ve arayüz adları da snapshot'takine döner.
+    """
+    snapshot = json.loads(version.contract)
+    project_id = iface.project_id
+
+    iface.name = snapshot["interface"]["name"]
+    for side, comp in (("component_a", iface.component_a), ("component_b", iface.component_b)):
+        comp.name = snapshot[side]["name"]
+
+    by_name = {ct.name: ct for ct in project_custom_types(project_id, db)}
+    for name in _types_to_restore(snapshot, list(by_name.values())):
+        t = next(t for t in snapshot["types"] if t["name"] == name)
+        ct = by_name.get(name)
+        if ct is None:
+            ct = CustomType(project_id=project_id, name=name, kind=CustomTypeKind(t["kind"]))
+            db.add(ct)
+        ct.kind = CustomTypeKind(t["kind"])
+        ct.base_type = t.get("base_type")
+        ct.fields.clear()
+        for order, f in enumerate(t["fields"]):
+            if t["kind"] == "ENUM":
+                field = TypeField(name=f["name"], int_value=f["value"], order=order)
+            elif t["kind"] == "BITFIELD":
+                field = TypeField(name=f["name"], bit_width=f["bit_width"], order=order)
+            else:
+                field = TypeField(name=f["name"], type_name=f["type"], collection_kind=f["collection"],
+                                  array_size=f["array_size"], default_value=f["default"], order=order)
+            ct.fields.append(field)
+
+    message_ids = [m["id"] for svc in snapshot["services"] for m in svc["messages"]]
+    clash = next((m for m in db.query(Message).filter(Message.id.in_(message_ids)).all()
+                  if m.service.interface_id != iface.id), None)
+    if clash is not None:
+        raise RestoreError(f"Mesaj ID'si {clash.id} başka bir arayüzde kullanılıyor")
+
+    iface.services.clear()
+    db.flush()
+    for svc in snapshot["services"]:
+        service = Service(name=svc["name"])
+        iface.services.append(service)
+        for order, m in enumerate(svc["messages"]):
+            msg = Message(id=m["id"], name=m["name"], direction=MessageDirection(m["direction"]), order=order)
+            for porder, p in enumerate(m["params"]):
+                msg.parameters.append(Parameter(name=p["name"], type_name=p["type"], order=porder,
+                                                collection_kind=p["collection"], array_size=p["array_size"]))
+            service.messages.append(msg)
+        db.flush()  # servisler snapshot sırasıyla ID alsın
+
+    db.flush()
+    db.expire_all()
+    restored = contract_hash(build_contract(iface, project_custom_types(project_id, db)))
+    if restored != version.contract_hash:
+        raise RestoreError("Geri alınan hal v{} ile birebir aynı çıkmadı".format(version.number))

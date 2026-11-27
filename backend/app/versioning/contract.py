@@ -52,7 +52,10 @@ _CPP_KEYWORDS = {
 # ---------------------------------------------------------------------------
 
 def _type_closure(root_names: Iterable[str], types_by_name: Dict[str, CustomType]) -> List[CustomType]:
-    """root_names'in dolaylı olarak kullandığı custom type'lar (ID sırasıyla)."""
+    """root_names'in dolaylı olarak kullandığı custom type'lar (ada göre sıralı).
+
+    Sıra DB ID'sine bağlı olmamalı: bir tip silinip aynı tanımla yeniden oluşturulursa
+    (ör. taslak geri alınırken) sözleşme ve hash değişmemeli."""
     seen: Set[str] = set()
     stack = [n for n in root_names if n in types_by_name]
     while stack:
@@ -63,7 +66,7 @@ def _type_closure(root_names: Iterable[str], types_by_name: Dict[str, CustomType
         for f in types_by_name[name].fields:
             if f.type_name and f.type_name in types_by_name and f.type_name not in seen:
                 stack.append(f.type_name)
-    return sorted((types_by_name[n] for n in seen), key=lambda ct: ct.id)
+    return sorted((types_by_name[n] for n in seen), key=lambda ct: ct.name)
 
 
 def _param_names(iface: Interface) -> List[str]:
@@ -121,6 +124,11 @@ def build_contract(iface: Interface, custom_types: List[CustomType]) -> Dict[str
         "services": services,
         "types": [_type_entry(ct) for ct in _type_closure(_param_names(iface), types_by_name)],
     }
+
+
+def normalize_contract(contract: Dict[str, Any]) -> Dict[str, Any]:
+    """Eski snapshot'ları güncel kanonik biçime getirir (tipler ada göre sıralı)."""
+    return {**contract, "types": sorted(contract.get("types", []), key=lambda t: t["name"])}
 
 
 def canonical_json(contract: Dict[str, Any]) -> str:

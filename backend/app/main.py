@@ -35,6 +35,29 @@ def _seed_id_counters() -> None:
 
 _seed_id_counters()
 
+
+def _normalize_version_contracts() -> None:
+    """Eski snapshot'lardaki tip sırasını (ID → ad) güncelle ve hash'i yeniden hesapla."""
+    import json
+
+    from app.versioning.contract import canonical_json, contract_hash, normalize_contract
+
+    with engine.begin() as conn:
+        if "interface_versions" not in inspect(conn).get_table_names():
+            return
+        rows = conn.execute(text("SELECT id, contract FROM interface_versions")).all()
+        for vid, raw in rows:
+            contract = normalize_contract(json.loads(raw))
+            canonical = canonical_json(contract)
+            if canonical != raw:
+                conn.execute(
+                    text("UPDATE interface_versions SET contract = :c, contract_hash = :h WHERE id = :i"),
+                    {"c": canonical, "h": contract_hash(contract), "i": vid},
+                )
+
+
+_normalize_version_contracts()
+
 app = FastAPI(title="IDL API", version="0.1.0")
 
 app.add_middleware(

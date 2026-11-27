@@ -324,6 +324,23 @@ class InterfaceVersionOut(BaseModel):
         return _iso_utc(v)
 
 
+class DiscardAffectedOut(BaseModel):
+    id: int
+    name: str
+    reasons: List[str]
+
+
+class DiscardPreviewOut(BaseModel):
+    # Dönülecek versiyon (son kaydedilen)
+    version: int
+    has_changes: bool
+    # Geri alınacak değişiklikler (versiyon → güncel hal yönünde, kaydet diyaloğundakiyle aynı)
+    changes: List["ContractChange"]
+    # Tanımı snapshot'taki haline dönecek (ya da yeniden oluşturulacak) ortak tipler
+    restored_types: List[str]
+    affected_interfaces: List[DiscardAffectedOut]
+
+
 class VersionCompareOut(BaseModel):
     from_number: Optional[int]   # None → boş sözleşme
     to_number: Optional[int]     # None → güncel (kaydedilmemiş) hal
