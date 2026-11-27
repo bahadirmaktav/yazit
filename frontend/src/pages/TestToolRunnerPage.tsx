@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Library, Link2, Lock, Pencil,
-  Play, Plus, RotateCcw, Square, Trash2, Unlink, Upload, Workflow, X,
+  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Library, Link2, Lock, Pencil,
+  Pause, Play, Plus, RotateCcw, Square, Trash2, TriangleAlert, Unlink, Upload, Workflow, X,
 } from 'lucide-react'
 import {
   componentsApi, interfacesApi, messagesApi, parametersApi, projectsApi, scenarioEntriesApi, scenariosApi, servicesApi, typesApi,
@@ -12,6 +12,7 @@ import {
   SKIP_REASON_TEXT, peerOfMessage, projectSystemStep, type ProjectedStep, type SystemMessageMeta,
 } from '../lib/scenarioProjection'
 import { TestAgentClient, type AgentEvent } from '../api/testAgentClient'
+import MessageLog, { type LogEntry } from '../components/testtool/MessageLog'
 import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
 import {
@@ -74,6 +75,15 @@ type StepDraft = {
 /** `id` = DB'deki senaryo id'si (string). */
 type ScenarioDraft = { id: string; dbId: number; name: string; steps: StepDraft[]; collapsed: boolean }
 type StepRunStatus = { status: 'running' | 'passed' | 'failed'; paramStatus: Record<number, 'passed' | 'failed'> }
+
+/** Ajan günlüğündeki olay (seq: liste kırpılsa da sabit kalan anahtar). */
+type LoggedEvent = AgentEvent & { seq: number }
+type RunPlanInfo = {
+  componentId: number
+  title: string
+  steps: Record<string, { messageId?: number; direction: StepDirection; peerId: number; params: StepParam[] }>
+}
+const LOG_LIMIT = 500
 
 /** scenariosByComponent içinde sistem senaryolarının tutulduğu anahtar (bileşen id'leri 1'den başlar). */
 const SYSTEM_OWNER = 0
@@ -257,7 +267,11 @@ export default function TestToolRunnerPage() {
   // Karta bağlı sistem senaryolarının açık/kapalı durumu kart bazında (paylaşılan senaryoyu etkilemez)
   const [linkedCollapsed, setLinkedCollapsed] = useState<Record<string, boolean>>({})
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [libraryOpen, setLibraryOpen] = useState(false)
+  // Sağdan açılan çekmece: senaryo kütüphanesi ya da test ajanı (aynı anda biri)
+  const [drawer, setDrawer] = useState<'library' | 'agent' | null>(null)
+  const libraryOpen = drawer === 'library'
+  const agentDrawerOpen = drawer === 'agent'
+  const toggleDrawer = (d: 'library' | 'agent') => setDrawer((prev) => (prev === d ? null : d))
   // Senaryo kütüphanesi (çekmece) görünüm durumu — kaydedilmez
   const [libFilter, setLibFilter] = useState<'all' | 'system' | 'component'>('all')
   const [libQuery, setLibQuery] = useState('')
@@ -274,8 +288,18 @@ export default function TestToolRunnerPage() {
   const [importedFileByComponent, setImportedFileByComponent] = useState<Record<number, string>>({})
   const [agentUrl, setAgentUrl] = useState('ws://127.0.0.1:8787')
   const [agentState, setAgentState] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected')
-  const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([])
-  const [agentPanelOpen, setAgentPanelOpen] = useState(false)
+  const [agentEvents, setAgentEvents] = useState<LoggedEvent[]>([])
+  // Ajan günlüğü: kayıt (duraklatılınca yeni olaylar listeye girmez; run durumu yine güncellenir), görünüm, süzgeç
+  const [recording, setRecording] = useState(true)
+  const recordingRef = useRef(true)
+  const eventSeq = useRef(0)
+  const [logView, setLogView] = useState<'messages' | 'events'>('messages')
+  const [logQuery, setLogQuery] = useState('')
+  const [logOnlyFailed, setLogOnlyFailed] = useState(false)
+  const [logAutoScroll, setLogAutoScroll] = useState(true)
+  const logScrollRef = useRef<HTMLDivElement>(null)
+  /** runId → koşturulan plan (mesaj günlüğünde gönderilen/beklenen değerleri göstermek için) */
+  const runPlansRef = useRef<Record<string, RunPlanInfo>>({})
   const [activeComponentsPanelOpen, setActiveComponentsPanelOpen] = useState(false)
   const [agentClient, setAgentClient] = useState<TestAgentClient | null>(null)
   const [activeRunByScenario, setActiveRunByScenario] = useState<Record<string, string>>({})
@@ -360,15 +384,27 @@ export default function TestToolRunnerPage() {
     }
   }, [pid])
 
-  // Esc sistem senaryoları çekmecesini kapatır (açık bir modal varsa önce o kapanır)
+  // Esc açık çekmeceyi kapatır (açık bir modal varsa önce o kapanır)
   useEffect(() => {
-    if (!libraryOpen) return
+    if (!drawer) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setLibraryOpen(false)
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setDrawer(null)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [libraryOpen])
+  }, [drawer])
+
+  // Ajan günlüğü otomatik olarak en yeni kayda kayar
+  useEffect(() => {
+    if (!logAutoScroll || !agentDrawerOpen) return
+    const el = logScrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [agentEvents, logAutoScroll, agentDrawerOpen, logView])
+
+  const toggleRecording = () => {
+    recordingRef.current = !recordingRef.current
+    setRecording(recordingRef.current)
+  }
 
   // Otomatik kayıt: içeriği (ad + adımlar) son kaydedilenden farklı senaryolar debounce ile PATCH'lenir
   useEffect(() => {
@@ -417,7 +453,10 @@ export default function TestToolRunnerPage() {
   }, [agentClient])
 
   const pushAgentEvent = (event: AgentEvent) => {
-    setAgentEvents((prev) => [event, ...prev].slice(0, 20))
+    if (recordingRef.current) {
+      const seq = ++eventSeq.current
+      setAgentEvents((prev) => [...prev, { ...event, seq }].slice(-LOG_LIMIT))
+    }
     if (event.event === 'run.finished') {
       const payload = event.payload ?? {}
       const scenarioKey = typeof payload.scenarioKey === 'string' ? payload.scenarioKey : ''
@@ -610,6 +649,72 @@ export default function TestToolRunnerPage() {
     return auto ? `${m.serviceName}/${m.messageName}` : title
   }
   const systemMessages = Object.values(systemMeta)
+
+  // --- Ajan mesaj günlüğü: ham olaylardan senaryo adımı görünümünde satırlar
+  const logEntries: LogEntry[] = []
+  for (const evt of agentEvents) {
+    const p = evt.payload ?? {}
+    const runId = typeof p.runId === 'string' ? p.runId : ''
+    const plan = runPlansRef.current[runId]
+    const key = String(evt.seq)
+    const str = (v: unknown) => (typeof v === 'string' ? v : '')
+    const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
+    // Gönderen/alıcı mesajın tanımından; bilinmiyorsa yönden (IN: peer → bileşen)
+    const ends = (messageId: number | undefined, fromReal: boolean) => {
+      const m = messageId ? systemMeta[messageId] : undefined
+      if (m) return { senderName: componentName(m.senderId), receiverName: componentName(m.receiverId) }
+      const real = plan ? componentName(plan.componentId) : '?'
+      const peer = str(p.linkId) && Number(p.linkId) ? componentName(Number(p.linkId)) : '?'
+      return fromReal ? { senderName: real, receiverName: peer } : { senderName: peer, receiverName: real }
+    }
+    const names = (messageId: number | undefined) => {
+      const m = messageId ? systemMeta[messageId] : undefined
+      return m ? { serviceName: m.serviceName, messageName: m.messageName } : { serviceName: '', messageName: messageId ? `#${messageId}` : str(p.messageName) || 'mesaj' }
+    }
+    if (evt.event === 'run.started') {
+      logEntries.push({ kind: 'run', key, ts: evt.ts, runId, phase: 'started', title: plan?.title ?? runId })
+    } else if (evt.event === 'run.finished') {
+      const status = p.status === 'completed' || p.status === 'stopped' ? p.status : 'failed'
+      logEntries.push({ kind: 'run', key, ts: evt.ts, runId, phase: 'finished', title: plan?.title ?? runId, status, reason: str(p.reason) || undefined })
+    } else if (evt.event === 'run.message.injected') {
+      const step = plan?.steps[str(p.stepId)]
+      const messageId = num(p.messageId) ?? step?.messageId
+      logEntries.push({
+        kind: 'message', key, ts: evt.ts, runId, direction: 'IN', ...names(messageId), ...ends(messageId, false),
+        status: 'passed', params: step?.params ?? [], size: num(p.size),
+      })
+    } else if (evt.event === 'run.step.result' && p.direction === 'OUT') {
+      const step = plan?.steps[str(p.stepId)]
+      const messageId = step?.messageId
+      const actual = p.values && typeof p.values === 'object' ? p.values as Record<string, unknown> : undefined
+      logEntries.push({
+        kind: 'message', key, ts: evt.ts, runId, direction: 'OUT', ...names(messageId), ...ends(messageId, true),
+        status: p.status === 'passed' ? 'passed' : 'failed', params: step?.params ?? [], actual, size: num(p.size),
+        missingReason: !actual && p.status !== 'passed' ? str(p.reason) || 'zaman aşımı' : undefined,
+      })
+    } else if (evt.event === 'run.message.observed') {
+      const messageId = num(p.observedMessageId)
+      const expected = num(p.expectedMessageId)
+      const en = names(expected)
+      logEntries.push({
+        kind: 'message', key, ts: evt.ts, runId, direction: 'UNEXPECTED', ...names(messageId), ...ends(messageId, true),
+        params: [], size: num(p.size), payloadHex: str(p.payloadHex),
+        expectedLabel: expected ? (en.serviceName ? `${en.serviceName}/${en.messageName}` : en.messageName) : undefined,
+      })
+    }
+  }
+  const logQ = logQuery.trim().toLocaleLowerCase('tr')
+  const shownLogEntries = logEntries.filter((e) => {
+    if (logOnlyFailed) {
+      const bad = e.kind === 'run' ? e.status === 'failed' : e.status === 'failed' || e.direction === 'UNEXPECTED'
+      if (!bad) return false
+    }
+    if (!logQ) return true
+    const text = e.kind === 'run' ? e.title : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
+    return text.toLocaleLowerCase('tr').includes(logQ)
+  })
+  const shownRawEvents = agentEvents.filter((e) => !logQ || `${e.event} ${JSON.stringify(e.payload ?? {})}`.toLocaleLowerCase('tr').includes(logQ))
+  const logFailedCount = logEntries.filter((e) => e.kind === 'message' && (e.status === 'failed' || e.direction === 'UNEXPECTED')).length
   const messageParameters = (messageId: number) =>
     (messagesByComponent[systemMeta[messageId]?.senderId ?? -1] ?? []).find((m) => m.id === messageId)?.parameters ?? []
 
@@ -846,6 +951,18 @@ export default function TestToolRunnerPage() {
     })
 
     const options = messagesByComponent[componentId] ?? []
+    const runtimeParamsOf = (st: StepDraft): StepParam[] => {
+      if (st.params.length > 0) return st.params
+      const resolved = options.find((m) => m.id === st.messageId)
+      return (resolved?.parameters ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        typeName: p.type_name,
+        node: paramNode(p, customTypes),
+        expanded: false,
+        collectionKind: p.collection_kind,
+      }))
+    }
     setRunningScenarioKey(key)
     setStepStatus((prev) => ({
       ...prev,
@@ -853,6 +970,14 @@ export default function TestToolRunnerPage() {
     }))
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setActiveRunByScenario((prev) => ({ ...prev, [key]: runId }))
+    runPlansRef.current[runId] = {
+      componentId,
+      title: `${componentName(componentId)} · ${item.scenario.name}`,
+      steps: Object.fromEntries(planned.map(({ st, projected }) => [
+        st.id,
+        { messageId: st.messageId, direction: projected.direction, peerId: projected.peerId, params: runtimeParamsOf(st) },
+      ])),
+    }
     try {
       pushAgentLog('ui.run.start.requested', { componentId, scenarioId, runId, scenarioKey: key, links: links.length })
       await agentClient.command('run.start', {
@@ -868,16 +993,7 @@ export default function TestToolRunnerPage() {
           links,
           steps: planned.map(({ st, projected }) => {
             const resolved = options.find((m) => m.id === st.messageId)
-            const runtimeParams = st.params.length > 0
-              ? st.params
-              : (resolved?.parameters ?? []).map((p) => ({
-                id: p.id,
-                name: p.name,
-                typeName: p.type_name,
-                node: paramNode(p, customTypes),
-                expanded: false,
-                collectionKind: p.collection_kind,
-              }))
+            const runtimeParams = runtimeParamsOf(st)
             return {
               stepId: st.id,
               linkId: String(projected.peerId),
@@ -1419,7 +1535,7 @@ export default function TestToolRunnerPage() {
         <div className="relative ml-auto flex items-center gap-2">
           {/* Sistem senaryoları */}
           <button
-            onClick={() => setLibraryOpen((prev) => !prev)}
+            onClick={() => toggleDrawer('library')}
             className={`${headBtn} ${libraryOpen ? 'bg-white/[0.2]' : ''}`}
             title="Tüm sistem ve bileşen senaryoları"
           >
@@ -1466,52 +1582,15 @@ export default function TestToolRunnerPage() {
           </div>
 
           {/* Yerel test ajanı */}
-          <div className="relative">
-            <button onClick={() => setAgentPanelOpen((prev) => !prev)} className={headBtn} title={agentText}>
-              <span className={`h-2 w-2 rounded-full ${agentDot} ring-2 ring-white/20`} />
-              <span className="font-medium">Yerel test ajanı</span>
-              <ChevronDown size={13} className="text-white/60" />
-            </button>
-            {agentPanelOpen && (
-              <div className={`${popover} w-[30rem]`}>
-                <div className="flex items-center justify-between">
-                  <p className={sectionLabel}>Yerel test ajanı</p>
-                  <span className="flex items-center gap-1.5 text-xs text-ink-soft">
-                    <span className={`h-2 w-2 rounded-full ${agentDot}`} /> {agentText}
-                  </span>
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <input
-                    value={agentUrl}
-                    onChange={(e) => setAgentUrl(e.target.value)}
-                    className={`${smallInput} flex-1 font-mono`}
-                    placeholder="ws://127.0.0.1:8787"
-                  />
-                  {agentState === 'connected' ? (
-                    <button onClick={disconnectAgent} className={btnOutlineSm}>Bağlantıyı kes</button>
-                  ) : (
-                    <button onClick={() => void connectAgent()} className={`${btnPrimary} h-8 px-3 text-xs`}>Bağlan</button>
-                  )}
-                </div>
-                <p className={`${sectionLabel} mt-4 mb-1.5`}>Olay günlüğü</p>
-                <div className="rounded-lg border border-edge bg-canvas/60 h-44 overflow-y-auto px-3 py-2 space-y-1.5">
-                  {agentEvents.length === 0 ? (
-                    <p className="text-xs text-ink-mute">Henüz kayıt yok.</p>
-                  ) : (
-                    agentEvents.map((evt, idx) => (
-                      <div key={`${evt.ts}-${evt.event}-${idx}`} className="text-[11px] text-ink">
-                        <span className="text-ink-mute mr-1.5 font-mono">{new Date(evt.ts).toLocaleTimeString()}</span>
-                        <span className="font-medium font-mono text-brand-focus">{evt.event}</span>
-                        {evt.payload && Object.keys(evt.payload).length > 0 && (
-                          <pre className="mt-0.5 text-[10px] text-ink-soft whitespace-pre-wrap break-words font-mono">{JSON.stringify(evt.payload)}</pre>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <button
+            onClick={() => toggleDrawer('agent')}
+            className={`${headBtn} ${agentDrawerOpen ? 'bg-white/[0.2]' : ''}`}
+            title={`${agentText} — bağlantı ve mesaj günlüğü`}
+          >
+            <span className={`h-2 w-2 rounded-full ${agentDot} ring-2 ring-white/20`} />
+            <span className="font-medium">Yerel test ajanı</span>
+            {logFailedCount > 0 && <span className="px-1.5 rounded-md bg-rose-500/80 text-[11px] font-semibold">{logFailedCount}</span>}
+          </button>
         </div>
       </header>
 
@@ -1672,7 +1751,7 @@ export default function TestToolRunnerPage() {
                     <div className="flex-1 min-h-0 flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className={sectionLabel}>Senaryolar <span className="font-medium">· {scenarios.length}</span></p>
-                        <button onClick={() => setLibraryOpen(true)} className="text-[11px] font-medium text-brand hover:underline" title="Tüm senaryoları yönet">
+                        <button onClick={() => setDrawer('library')}className="text-[11px] font-medium text-brand hover:underline" title="Tüm senaryoları yönet">
                           Kütüphane
                         </button>
                       </div>
@@ -1765,7 +1844,7 @@ export default function TestToolRunnerPage() {
           <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Library size={13} /></span>
           <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Senaryolar</span>
           <span className="px-1.5 rounded-md bg-violet-500/10 text-violet-700 text-[11px] font-semibold">{totalScenarios}</span>
-          <button onClick={() => setLibraryOpen(false)} className={`${toolBtn} ml-auto`} title="Kapat (Esc)">
+          <button onClick={() => setDrawer(null)} className={`${toolBtn} ml-auto`} title="Kapat (Esc)">
             <X size={14} />
           </button>
         </div>
@@ -1869,6 +1948,123 @@ export default function TestToolRunnerPage() {
                 </section>
               )
             })}
+        </div>
+      </aside>
+
+      {/* Yerel test ajanı — bağlantı + mesaj günlüğü, sağdan açılan çekmece */}
+      <aside
+        aria-hidden={!agentDrawerOpen}
+        className={`fixed top-14 right-0 bottom-0 z-20 w-full max-w-[40rem] flex flex-col bg-white border-l border-edge
+                    shadow-[-24px_0_48px_-28px_rgba(15,17,21,0.45)] transition-transform duration-200 ease-out
+                    ${agentDrawerOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+      >
+        <div className={`flex items-center gap-2.5 px-4 h-12 flex-shrink-0 ${PANEL_TONE.teal.head}`}>
+          <span className={`${panelTile} ${PANEL_TONE.teal.tile}`}><Activity size={13} /></span>
+          <span className={`${panelLabel} ${PANEL_TONE.teal.label}`}>Yerel test ajanı</span>
+          <span className="flex items-center gap-1.5 text-xs text-ink-soft">
+            <span className={`h-2 w-2 rounded-full ${agentDot}`} /> {agentText}
+          </span>
+          <button onClick={() => setDrawer(null)} className={`${toolBtn} ml-auto`} title="Kapat (Esc)">
+            <X size={14} />
+          </button>
+        </div>
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-edge flex-shrink-0">
+          <input
+            value={agentUrl}
+            onChange={(e) => setAgentUrl(e.target.value)}
+            disabled={agentState !== 'disconnected'}
+            className={`${smallInput} flex-1 font-mono`}
+            placeholder="ws://127.0.0.1:8787"
+          />
+          {agentState === 'connected' ? (
+            <button onClick={disconnectAgent} className={`${btnOutlineSm} h-8`}>Bağlantıyı kes</button>
+          ) : (
+            <button onClick={() => void connectAgent()} disabled={agentState === 'connecting'} className={`${btnPrimary} h-8 px-3 text-xs`}>Bağlan</button>
+          )}
+        </div>
+        <div className="flex items-center gap-2 px-4 py-2 border-b border-edge flex-shrink-0">
+          <button
+            onClick={toggleRecording}
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors flex-shrink-0 ${recording
+              ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+              : 'border-edge bg-white text-ink-soft hover:text-ink'}`}
+            title={recording ? 'Kaydı duraklat (yeni olaylar listeye eklenmez)' : 'Kayda devam et'}
+          >
+            {recording
+              ? <><span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" /> Kaydediliyor</>
+              : <><Pause size={12} /> Duraklatıldı</>}
+          </button>
+          <div className={`${segmentGroup} flex-shrink-0 w-[184px]`}>
+            {([['messages', 'Mesajlar'], ['events', 'Tüm olaylar']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setLogView(k)} className={`${segment(logView === k)} px-2.5 whitespace-nowrap`}>{label}</button>
+            ))}
+          </div>
+          <input
+            value={logQuery}
+            onChange={(e) => setLogQuery(e.target.value)}
+            className={`${smallInput} flex-1 min-w-0`}
+            placeholder={logView === 'messages' ? 'Mesaj / bileşen ara…' : 'Olay ara…'}
+          />
+          {logView === 'messages' && (
+            <button
+              onClick={() => setLogOnlyFailed((v) => !v)}
+              className={`${toolBtn} ${logOnlyFailed ? '!text-rose-600 !border-rose-300 bg-rose-50' : ''}`}
+              title="Yalnızca hatalı ve beklenmeyen mesajlar"
+            >
+              <TriangleAlert size={13} />
+            </button>
+          )}
+          <button
+            onClick={() => setLogAutoScroll((v) => !v)}
+            className={`${toolBtn} ${logAutoScroll ? '!text-brand-focus !border-brand-focus/40 bg-brand-focus/[0.06]' : ''}`}
+            title="En yeni kayda otomatik kaydır"
+          >
+            <ArrowDownToLine size={13} />
+          </button>
+          <button
+            onClick={() => downloadJson(agentEvents.map(({ seq: _seq, ...e }) => e), `agent-log-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)}
+            disabled={agentEvents.length === 0}
+            className={toolBtn}
+            title="Günlüğü dışa aktar (JSON)"
+          >
+            <Download size={13} />
+          </button>
+          <button
+            onClick={() => setAgentEvents([])}
+            disabled={agentEvents.length === 0}
+            className={`${toolBtn} hover:!text-rose-600 hover:!border-rose-300`}
+            title="Günlüğü temizle"
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+        <div ref={logScrollRef} className="flex-1 overflow-y-auto px-3 py-2">
+          {logView === 'messages' ? (
+            shownLogEntries.length === 0 ? (
+              <p className="text-xs text-ink-mute px-1 py-2">
+                {logEntries.length === 0 ? 'Henüz mesaj yok. Bir senaryo koşturunca giden ve gelen mesajlar burada görünür.' : 'Süzgece uyan kayıt yok.'}
+              </p>
+            ) : (
+              <MessageLog entries={shownLogEntries} />
+            )
+          ) : shownRawEvents.length === 0 ? (
+            <p className="text-xs text-ink-mute px-1 py-2">Henüz kayıt yok.</p>
+          ) : (
+            <div className="space-y-1.5 px-1">
+              {shownRawEvents.map((evt) => (
+                <div key={evt.seq} className="text-[11px] text-ink">
+                  <span className="text-ink-mute mr-1.5 font-mono">{new Date(evt.ts).toLocaleTimeString()}</span>
+                  <span className="font-medium font-mono text-brand-focus">{evt.event}</span>
+                  {evt.payload && Object.keys(evt.payload).length > 0 && (
+                    <pre className="mt-0.5 text-[10px] text-ink-soft whitespace-pre-wrap break-words font-mono">{JSON.stringify(evt.payload)}</pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="px-4 py-1.5 border-t border-edge text-[10px] text-ink-mute flex-shrink-0">
+          {agentEvents.length} / {LOG_LIMIT} olay{!recording && ' · kayıt duraklatıldı'}
         </div>
       </aside>
 

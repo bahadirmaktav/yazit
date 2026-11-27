@@ -201,7 +201,9 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 - Adımlar `messageId` ile çözülür; `messageId`'si olmayan ya da projede bulunmayan adım koşturulmaz. Adım satırı: yön rozeti (Gelen/Giden) + `Service/Message`, satırın en sağında `Gönderen → Alıcı` (kullanıcı adımı yeniden adlandırdıysa o ad gösterilir).
 - Bilinen kısıt: agent enum isimlerini (`RobotMode::Autonomous`) yalnızca üst seviye `OUT` parametrelerinde sayıya çevirir. `IN` adımlarında ve struct içindeki enum alanlarında isim `0` olarak kodlanır/karşılaştırılır — sayısal değer kullan.
 
-Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`.
+- **Yerel test ajanı çekmecesi** (üst bant → "Yerel test ajanı", kütüphaneyle aynı sağ çekmece; aynı anda biri açık): bağlantı + günlük (son 500 olay, kaydı duraklat/temizle/dışa aktar). "Mesajlar" görünümü (`components/testtool/MessageLog.tsx`) olayları adım satırı biçiminde gösterir: IN'de gönderilen değerler UI'daki plandan (`runPlansRef`), OUT'ta ajanın çözdüğü değerler (`run.step.result.values`, uyuşmayanlar beklenenle birlikte), beklenmeyen frame'ler ham bayt olarak (`run.message.observed.payloadHex`, ilk 256 bayt). "Tüm olaylar" ham JSON.
+
+Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`. OUT adımı zaman aşımına uğrarsa da `run.step.result` (`status: failed`, `reason`) gönderilir.
 
 ## Conventions
 
