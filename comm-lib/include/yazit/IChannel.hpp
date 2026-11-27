@@ -18,12 +18,14 @@ enum class ChannelState { Idle, Connecting, Connected, Disconnected };
 ///   - deliver each received message as (msg_type, payload) through the message handler,
 ///     possibly from its own worker thread;
 ///   - make send() safe to call concurrently with the receive path;
+///   - call the connected handler once each time a connection is established;
 ///   - own the framing: both peers must agree on it. The bundled TCP channels (and the
 ///     Yazit test agent) use [msg_type u16 BE][payload_size u32 BE][payload].
 class IChannel {
 public:
     using MessageHandler = std::function<void(uint16_t, const std::vector<uint8_t>&)>;
     using StateHandler   = std::function<void(ChannelState)>;
+    using ConnectedHandler = std::function<void()>;
 
     virtual ~IChannel() = default;
 
@@ -32,6 +34,11 @@ public:
 
     /// Set before open() — called from the worker thread on every state transition.
     virtual void setStateHandler(StateHandler handler) = 0;
+
+    /// Set before open() — called from the worker thread each time a connection is
+    /// established, before the first message of that connection is delivered.
+    /// send() may be used inside it. Generated services use it for the interface handshake.
+    virtual void setConnectedHandler(ConnectedHandler handler) = 0;
 
     /// Interval between reconnect attempts. 0 = no automatic reconnect (default).
     /// Set before open().

@@ -21,6 +21,7 @@ public:
 
     void setMessageHandler(MessageHandler handler) override;
     void setStateHandler(StateHandler handler) override;
+    void setConnectedHandler(ConnectedHandler handler) override;
     void setReconnectInterval(std::chrono::milliseconds interval) override;
 
     bool open() override;
@@ -34,6 +35,7 @@ private:
     bool createListenSocket();
     void recvLoop(SocketHandle clientSock);
     void setState(ChannelState s);
+    void notifyConnected();
 
     uint16_t port_;
 
@@ -43,6 +45,7 @@ private:
 
     MessageHandler msgHandler_;
     StateHandler   stateHandler_;
+    ConnectedHandler connectedHandler_;
     std::mutex     handlerMu_;
 
     SocketHandle listenSock_{kInvalidSocket};

@@ -36,6 +36,12 @@ void TcpServerChannel::setStateHandler(StateHandler handler)
     stateHandler_ = std::move(handler);
 }
 
+void TcpServerChannel::setConnectedHandler(ConnectedHandler handler)
+{
+    std::lock_guard lk(handlerMu_);
+    connectedHandler_ = std::move(handler);
+}
+
 void TcpServerChannel::setReconnectInterval(std::chrono::milliseconds interval)
 {
     reconnectInterval_ = interval;
@@ -87,6 +93,13 @@ void TcpServerChannel::setState(ChannelState s)
     StateHandler h;
     { std::lock_guard lk(handlerMu_); h = stateHandler_; }
     if (h) h(s);
+}
+
+void TcpServerChannel::notifyConnected()
+{
+    ConnectedHandler h;
+    { std::lock_guard lk(handlerMu_); h = connectedHandler_; }
+    if (h) h();
 }
 
 bool TcpServerChannel::createListenSocket()
@@ -174,6 +187,7 @@ void TcpServerChannel::workerLoop()
             clientSock_ = client;
         }
         setState(ChannelState::Connected);
+        notifyConnected();
 
         recvLoop(client);
 
