@@ -84,10 +84,12 @@ interface Props {
   onChanged: () => void
   /** Taslak geri alındı: tipler ve bileşen adları da değişmiş olabilir, her şeyi yenile. */
   onDiscarded: () => void
+  /** Okuyucu: ağaç ve ayrıntılar görünür, ekleme/düzenleme/sıralama/versiyon kaydı kapalı. */
+  readOnly?: boolean
 }
 
 export default function RightPanel({
-  projectId, iface, components, customTypeNames, onClose, onChanged, onDiscarded,
+  projectId, iface, components, customTypeNames, onClose, onChanged, onDiscarded, readOnly = false,
 }: Props) {
   const [services, setServices] = useState<Service[]>([])
   const [messages, setMessages] = useState<Record<number, Message[]>>({})
@@ -201,7 +203,7 @@ export default function RightPanel({
   }
 
   const handleSubmit = async () => {
-    if (!editor || !formValid) return
+    if (readOnly || !editor || !formValid) return
     const name = form.name.trim()
 
     if (editor.kind === 'service') {
@@ -249,7 +251,7 @@ export default function RightPanel({
   }
 
   const handleDelete = async () => {
-    if (!editor || editor.mode !== 'edit') return
+    if (readOnly || !editor || editor.mode !== 'edit') return
     if (editor.kind === 'service') {
       if (!confirm(`"${editor.service.name}" servisini ve tüm mesajlarını silmek istiyor musunuz?`)) return
       await servicesApi.delete(projectId, iface.id, editor.service.id)
@@ -342,7 +344,7 @@ export default function RightPanel({
           >
             {versionLabel(iface)}
           </button>
-          {iface.has_draft_changes && iface.latest_version !== null && (
+          {!readOnly && iface.has_draft_changes && iface.latest_version !== null && (
             <button
               onClick={() => setDiscardOpen(true)}
               title={`Kaydedilmemiş değişiklikleri at, v${iface.latest_version} haline dön`}
@@ -352,7 +354,7 @@ export default function RightPanel({
               <Undo2 size={13} /> Geri al
             </button>
           )}
-          <button
+          {!readOnly && <button
             onClick={() => setSaveOpen(true)}
             disabled={!iface.has_draft_changes}
             title={iface.has_draft_changes ? 'Güncel hali yeni bir versiyon olarak dondur' : 'Kaydedilecek değişiklik yok'}
@@ -361,7 +363,7 @@ export default function RightPanel({
                        disabled:bg-white disabled:text-ink-mute disabled:border disabled:border-edge disabled:cursor-not-allowed"
           >
             <GitCommitHorizontal size={13} /> Versiyonu kaydet
-          </button>
+          </button>}
           <button onClick={onClose} title="Kapat" className={iconBtn}>
             <X size={16} />
           </button>
@@ -398,7 +400,7 @@ export default function RightPanel({
           <div className="p-4 space-y-4">
             {services.length === 0 && (
               <p className="text-sm text-ink-soft px-1">
-                Bu arayüzde henüz servis yok. Mesajları gruplamak için bir servis ekle.
+                Bu arayüzde henüz servis yok.{!readOnly && ' Mesajları gruplamak için bir servis ekle.'}
               </p>
             )}
 
@@ -435,7 +437,7 @@ export default function RightPanel({
                     <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={() => openEditor({ kind: 'service', mode: 'edit', service: svc })}
-                        title="Servisi düzenle"
+                        title={readOnly ? 'Servis ayrıntıları' : 'Servisi düzenle'}
                         className={iconBtn}
                       >
                         <Pencil size={13} />
@@ -467,7 +469,8 @@ export default function RightPanel({
                                 <SortableMessage
                                   key={msg.id}
                                   msg={msg}
-                                  draggable={dirMsgs.length > 1}
+                                  draggable={!readOnly && dirMsgs.length > 1}
+                                  readOnly={readOnly}
                                   open={expandedMessages.has(msg.id)}
                                   editing={isEditing.message(msg.id)}
                                   params={parameters[msg.id]}
@@ -483,13 +486,16 @@ export default function RightPanel({
                           </SortableContext>
                         </DndContext>
 
-                        <button
+                        {!readOnly && <button
                           onClick={() => openAddMessage(svc.id, dir)}
                           className={`mt-2 w-full h-8 flex items-center justify-center gap-1.5 rounded-lg border border-dashed
                                       text-xs font-medium transition-colors ${tone.add}`}
                         >
                           <Plus size={12} /> Mesaj ekle
-                        </button>
+                        </button>}
+                        {readOnly && dirMsgs.length === 0 && (
+                          <p className="px-1 text-xs text-ink-mute">Mesaj yok.</p>
+                        )}
                       </div>
                     )
                   })}
@@ -497,7 +503,7 @@ export default function RightPanel({
               )
             })}
 
-            <button
+            {!readOnly && <button
               onClick={() => openEditor({ kind: 'service', mode: 'add' })}
               className={`w-full h-10 flex items-center justify-center gap-1.5 rounded-xl border border-dashed text-sm font-medium transition-colors
                 ${editor?.kind === 'service' && editor.mode === 'add'
@@ -505,7 +511,7 @@ export default function RightPanel({
                   : 'border-brand/30 text-brand bg-brand/[0.025] hover:bg-brand/[0.07] hover:border-brand/50'}`}
             >
               <Plus size={14} /> Servis ekle
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -526,9 +532,10 @@ export default function RightPanel({
               onSubmit={handleSubmit}
               onDelete={handleDelete}
               onClose={closeEditor}
+              readOnly={readOnly}
             />
           ) : (
-            <InspectorEmpty stats={stats} />
+            <InspectorEmpty stats={stats} readOnly={readOnly} />
           )}
         </aside>
       </div>
@@ -552,11 +559,12 @@ interface SortableMessageProps {
   onEdit: () => void
   onEditParam: (p: Parameter) => void
   onAddParam: () => void
+  readOnly: boolean
 }
 
 function SortableMessage({
   msg, draggable, open, editing, params, isParamEditing, addingParam,
-  onToggle, onEdit, onEditParam, onAddParam,
+  onToggle, onEdit, onEditParam, onAddParam, readOnly,
 }: SortableMessageProps) {
   const {
     attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging,
@@ -614,7 +622,7 @@ function SortableMessage({
         )}
         <button
           onClick={(e) => { e.stopPropagation(); onEdit() }}
-          title="Mesajı düzenle"
+          title={readOnly ? 'Mesaj ayrıntıları' : 'Mesajı düzenle'}
           className={`${iconBtn} opacity-0 group-hover:opacity-100 ${editing ? 'opacity-100 text-brand-focus' : ''}`}
         >
           <Pencil size={12} />
@@ -637,7 +645,7 @@ function SortableMessage({
                 </div>
                 <button
                   onClick={() => onEditParam(p)}
-                  title="Parametreyi düzenle"
+                  title={readOnly ? 'Parametre ayrıntıları' : 'Parametreyi düzenle'}
                   className={`${iconBtn} opacity-0 group-hover:opacity-100 ${editingP ? 'opacity-100 text-brand-focus' : ''}`}
                 >
                   <Pencil size={11} />
@@ -648,12 +656,12 @@ function SortableMessage({
           {params && params.length === 0 && (
             <p className="px-2 py-1 text-xs text-ink-mute">Parametre yok.</p>
           )}
-          <button
+          {!readOnly && <button
             onClick={onAddParam}
             className={`${dashedAdd} mt-1 h-7 text-xs font-medium ${addingParam ? '!border-brand-focus !text-brand-focus bg-brand-focus/[0.04]' : ''}`}
           >
             <Plus size={11} /> Parametre ekle
-          </button>
+          </button>}
         </div>
       )}
     </div>
@@ -677,14 +685,15 @@ interface InspectorProps {
   onSubmit: () => void
   onDelete: () => void
   onClose: () => void
+  readOnly: boolean
 }
 
 function Inspector({
   editor, form, setForm, valid, flash, services, messages, dirLabel, customTypeNames,
-  onSubmit, onDelete, onClose,
+  onSubmit, onDelete, onClose, readOnly,
 }: InspectorProps) {
   const nameRef = useRef<HTMLInputElement>(null)
-  useEffect(() => { nameRef.current?.focus() }, [])
+  useEffect(() => { if (!readOnly) nameRef.current?.focus() }, [readOnly])
 
   const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }))
 
@@ -697,7 +706,7 @@ function Inspector({
 
   const noun = editor.kind === 'service' ? 'Servis' : editor.kind === 'message' ? 'Mesaj' : 'Parametre'
   const accusative = editor.kind === 'service' ? 'Servisi' : editor.kind === 'message' ? 'Mesajı' : 'Parametreyi'
-  const title = editor.mode === 'add' ? `${noun} ekle` : `${accusative} düzenle`
+  const title = readOnly ? `${noun} ayrıntıları` : editor.mode === 'add' ? `${noun} ekle` : `${accusative} düzenle`
   const Icon = editor.kind === 'service' ? Layers : editor.kind === 'message' ? ArrowLeftRight : Braces
   const iconTone = editor.kind === 'service'
     ? 'bg-brand text-white'
@@ -736,9 +745,10 @@ function Inspector({
       </div>
 
       <form
-        className="mt-5 space-y-4"
+        className="mt-5"
         onSubmit={(e) => { e.preventDefault(); onSubmit() }}
       >
+        <fieldset disabled={readOnly} className="space-y-4 disabled:opacity-90">
         <div>
           <label className={labelCls}>{noun} adı</label>
           <input
@@ -816,17 +826,21 @@ function Inspector({
           </p>
         )}
 
-        <div className="flex items-center gap-2 pt-1">
-          <button type="submit" disabled={!valid} className={btnPrimary}>
-            {editor.mode === 'add' ? 'Ekle' : 'Kaydet'}
-          </button>
+        </fieldset>
+
+        <div className="flex items-center gap-2 pt-5">
+          {!readOnly && (
+            <button type="submit" disabled={!valid} className={btnPrimary}>
+              {editor.mode === 'add' ? 'Ekle' : 'Kaydet'}
+            </button>
+          )}
           <button type="button" onClick={onClose} className={btnGhost}>
-            {editor.mode === 'add' && flash ? 'Bitti' : 'İptal'}
+            {readOnly ? 'Kapat' : editor.mode === 'add' && flash ? 'Bitti' : 'İptal'}
           </button>
         </div>
       </form>
 
-      {editor.mode === 'edit' && (
+      {!readOnly && editor.mode === 'edit' && (
         <div className="mt-6 pt-4 border-t border-edge">
           <button
             onClick={onDelete}
@@ -843,7 +857,10 @@ function Inspector({
   )
 }
 
-function InspectorEmpty({ stats }: { stats: { services: number; aToB: number; bToA: number; params: number } }) {
+function InspectorEmpty({ stats, readOnly }: {
+  stats: { services: number; aToB: number; bToA: number; params: number }
+  readOnly: boolean
+}) {
   const cells = [
     { label: 'Servis', value: stats.services },
     { label: 'Mesaj', value: stats.aToB + stats.bToA },
@@ -865,10 +882,14 @@ function InspectorEmpty({ stats }: { stats: { services: number; aToB: number; bT
         <span className="w-10 h-10 rounded-xl bg-white border border-edge text-brand flex items-center justify-center">
           <MousePointerClick size={17} />
         </span>
-        <p className="mt-3 text-sm font-medium text-ink">Düzenlemek için bir öğe seç</p>
+        <p className="mt-3 text-sm font-medium text-ink">
+          {readOnly ? 'Ayrıntılar için bir öğe seç' : 'Düzenlemek için bir öğe seç'}
+        </p>
         <p className="mt-1 text-xs leading-5 text-ink-soft">
           Kalem ikonuna tıkla; ayrıntılar burada açılır.
-          Mesajları <GripVertical size={11} className="inline -mt-0.5" /> tutamacından sürükleyerek sıralayabilirsin.
+          {readOnly
+            ? ' Bu projede salt okuma yetkin var.'
+            : <> Mesajları <GripVertical size={11} className="inline -mt-0.5" /> tutamacından sürükleyerek sıralayabilirsin.</>}
         </p>
       </div>
     </div>

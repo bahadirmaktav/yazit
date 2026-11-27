@@ -17,11 +17,13 @@ interface Props {
   onSelect: (id: number | null) => void
   onChanged: () => Promise<void> | void
   onClose: () => void
+  /** Okuyucu: sürümler ve seçili versiyonlar görünür, değiştirilemez. */
+  readOnly?: boolean
 }
 
 /** Proje sürümleri: oluştur, adlandır, her arayüz için versiyon seç. Seçimler her zaman düzenlenebilir. */
 export default function ReleasesModal({
-  open, projectId, interfaces, components, releases, selectedId, onSelect, onChanged, onClose,
+  open, projectId, interfaces, components, releases, selectedId, onSelect, onChanged, onClose, readOnly = false,
 }: Props) {
   const [versions, setVersions] = useState<Record<number, InterfaceVersion[]>>({})
   const [newName, setNewName] = useState('')
@@ -89,7 +91,7 @@ export default function ReleasesModal({
       <div className="grid grid-cols-[200px_1fr] gap-5 min-h-[320px]">
         {/* Sürüm listesi */}
         <div className="flex flex-col gap-2 border-r border-edge pr-4">
-          <div className="flex gap-1.5">
+          {!readOnly && <div className="flex gap-1.5">
             <input
               value={newName}
               placeholder="Örn. 2.3.0"
@@ -101,7 +103,7 @@ export default function ReleasesModal({
               className={`${btnPrimary} !h-8 !px-2.5`}>
               <Plus size={14} />
             </button>
-          </div>
+          </div>}
           <div className="flex flex-col gap-0.5 overflow-y-auto">
             {releases.length === 0 && <p className="text-xs text-ink-mute px-1 py-2">Henüz sürüm yok.</p>}
             {releases.map((r) => (
@@ -121,11 +123,12 @@ export default function ReleasesModal({
         {/* Seçili sürüm */}
         {!release ? (
           <div className="flex items-center justify-center text-sm text-ink-soft text-center px-6">
-            Bir sürüm seç ya da soldan yeni bir sürüm oluştur. Yeni sürüm, her arayüzün en güncel
-            kaydedilmiş versiyonuyla başlar.
+            {readOnly
+              ? 'Ayrıntılarını görmek için soldan bir sürüm seç.'
+              : 'Bir sürüm seç ya da soldan yeni bir sürüm oluştur. Yeni sürüm, her arayüzün en güncel kaydedilmiş versiyonuyla başlar.'}
           </div>
         ) : (
-          <div className="min-w-0 space-y-4">
+          <fieldset disabled={readOnly} className="min-w-0 space-y-4">
             <div className="grid grid-cols-[160px_1fr_auto] gap-3 items-end">
               <div>
                 <label className={labelCls}>Sürüm adı</label>
@@ -137,9 +140,11 @@ export default function ReleasesModal({
                 <input value={note} placeholder="Opsiyonel" onChange={(e) => setNote(e.target.value)} onBlur={saveMeta}
                   onKeyDown={(e) => e.key === 'Enter' && saveMeta()} className={inputCls} />
               </div>
-              <button onClick={handleDelete} title="Sürümü sil" className={`${iconBtnDanger} mb-2`}>
-                <Trash2 size={16} />
-              </button>
+              {readOnly ? <span /> : (
+                <button onClick={handleDelete} title="Sürümü sil" className={`${iconBtnDanger} mb-2`}>
+                  <Trash2 size={16} />
+                </button>
+              )}
             </div>
 
             <div>
@@ -187,7 +192,7 @@ export default function ReleasesModal({
                 })}
               </div>
             </div>
-          </div>
+          </fieldset>
         )}
       </div>
       {error && <p className="mt-4 text-sm text-rose-600">{error}</p>}

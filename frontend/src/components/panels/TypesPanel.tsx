@@ -17,6 +17,8 @@ interface Props {
   /** normal: yeniden boyutlanabilir · min: yalnızca başlık */
   mode: TypesPanelMode
   onModeChange: (mode: TypesPanelMode) => void
+  /** Okuyucu: tipler ve alanları görünür, ekleme/düzenleme/silme kapalı. */
+  readOnly?: boolean
 }
 
 export type TypesPanelMode = 'normal' | 'min'
@@ -37,7 +39,9 @@ const PRIMITIVES = [
   'float','double','bool','string',
 ]
 
-export default function TypesPanel({ projectId, types, onChanged, mode, onModeChange }: Props) {
+export default function TypesPanel({
+  projectId, types, onChanged, mode, onModeChange, readOnly = false,
+}: Props) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [contentHeight, setContentHeight] = useState(180)
   const isResizing = useRef(false)
@@ -310,13 +314,13 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
               Tipler <span className="font-medium opacity-70">· {types.length}</span>
             </span>
           </h4>
-          <button
+          {readOnly ? <span className="ml-auto" /> : <button
             onClick={() => { setAddTypeOpen(true); setTypeForm({ name: '', kind: 'STRUCT', base_type: 'uint8' }) }}
             className="ml-auto flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium text-violet-700
                        bg-white border border-violet-500/20 hover:bg-violet-50 transition-colors"
           >
             <Plus size={12} /> Tip ekle
-          </button>
+          </button>}
           <div className="flex items-center pl-1.5 ml-1 border-l border-violet-500/15">
             {mode === 'min' ? (
               <button onClick={() => onModeChange('normal')} title="Geri yükle" className={panelCtrl}>
@@ -339,7 +343,7 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
           <div className="flex-1 overflow-y-auto p-3 space-y-1.5 min-w-0">
             {types.length === 0 && (
               <p className="text-xs text-ink-mute px-1 py-1">
-                Henüz tip tanımlanmadı. Struct, enum veya bitfield ekleyebilirsin.
+                Henüz tip tanımlanmadı.{!readOnly && ' Struct, enum veya bitfield ekleyebilirsin.'}
               </p>
             )}
             {types.map((ct) => (
@@ -370,14 +374,14 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
                       )
                     })()}
                   </button>
-                  <div className="flex items-center gap-0.5 pr-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                  {!readOnly && <div className="flex items-center gap-0.5 pr-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
                     <button onClick={() => { setEditTypeCtx(ct); setEditTypeName(ct.name) }} title="Tipi düzenle" className={iconBtn}>
                       <Pencil size={12} />
                     </button>
                     <button onClick={() => setDeleteConfirmType(ct)} title="Tipi sil" className={iconBtnDanger}>
                       <Trash2 size={12} />
                     </button>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Fields */}
@@ -391,7 +395,7 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
                         <div className="text-xs font-mono min-w-0 flex-1 leading-snug truncate">
                           {renderFieldContent(ct, f)}
                         </div>
-                        <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                        {!readOnly && <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => {
                               setEditFieldCtx({ typeId: ct.id, fieldId: f.id, kind: ct.kind })
@@ -413,10 +417,13 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
                           <button onClick={() => handleDeleteField(ct.id, f.id)} title="Sil" className={iconBtnDanger}>
                             <Trash2 size={11} />
                           </button>
-                        </div>
+                        </div>}
                       </div>
                     ))}
-                    <button
+                    {ct.fields.length === 0 && readOnly && (
+                      <p className="px-2 py-1 text-xs text-ink-mute">Alan yok.</p>
+                    )}
+                    {!readOnly && <button
                       onClick={() => {
                         setAddFieldCtx({ typeId: ct.id, kind: ct.kind })
                         setFieldForm({ name: '', type_name: 'uint8', collection_kind: null, array_size: '', int_value: '', default_value: '0', bit_width: '' })
@@ -424,7 +431,7 @@ export default function TypesPanel({ projectId, types, onChanged, mode, onModeCh
                       className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-ink-mute hover:text-brand-focus transition-colors"
                     >
                       <Plus size={11} /> {({ STRUCT: 'Alan ekle', BITFIELD: 'Bit alanı ekle', ENUM: 'Değer ekle' } as const)[ct.kind]}
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>

@@ -8,11 +8,17 @@ import ReactFlow, {
 import 'reactflow/dist/style.css'
 import {
   AlertTriangle, ArrowLeft, ChevronRight, Code2, Cpu, FlaskConical, GitBranch, MousePointerClick, Plus, Tag,
-  Workflow,
+  Users, Workflow,
 } from 'lucide-react'
 
-import { codegenApi, componentsApi, interfacesApi, projectsApi, releasesApi, typesApi } from '../api/client'
-import type { Component, CustomType, GeneratedFile, Interface, ProjectRelease } from '../api/types'
+import {
+  authApi, codegenApi, componentsApi, interfacesApi, membersApi, projectsApi, releasesApi, typesApi,
+} from '../api/client'
+import type {
+  Component, CustomType, GeneratedFile, Interface, ProjectMember, ProjectRelease, ProjectRole,
+} from '../api/types'
+import MembersEditor from '../components/projects/MembersEditor'
+import { ROLE_LABEL, canEditDesign, isOwner } from '../lib/roles'
 import ReleasesModal from '../components/versioning/ReleasesModal'
 import { componentReleaseWarnings, interfaceReleaseInfo, versionLabel } from '../lib/versionStatus'
 import ComponentNode from '../components/canvas/ComponentNode'
@@ -54,6 +60,10 @@ export default function ProjectEditor() {
   const [interfaces, setInterfaces]       = useState<Interface[]>([])
   const [customTypes, setCustomTypes]     = useState<CustomType[]>([])
   const [projectName, setProjectName] = useState('Proje')
+  const [myRole, setMyRole] = useState<ProjectRole | null>(null)
+  const [userId, setUserId] = useState<number | null>(null)
+  const [members, setMembers] = useState<ProjectMember[]>([])
+  const [membersOpen, setMembersOpen] = useState(false)
   const [selectedInterface, setSelectedInterface] = useState<Interface | null>(null)
   const [typesMode, setTypesMode] = useState<TypesPanelMode>('normal')
 
@@ -108,7 +118,9 @@ export default function ProjectEditor() {
     setComponents(compsRes.data)
     setInterfaces(ifacesRes.data)
     setCustomTypes(typesRes.data)
-    setProjectName(projectsRes.data.find((project) => project.id === pid)?.name ?? `Proje ${pid}`)
+    const project = projectsRes.data.find((p) => p.id === pid)
+    setProjectName(project?.name ?? `Proje ${pid}`)
+    setMyRole(project?.my_role ?? null)
   }, [pid, loadReleases])
 
   /** Arayüz içeriği değişince versiyon / taslak durumunu yenile. */
@@ -124,6 +136,16 @@ export default function ProjectEditor() {
     : null
 
   useEffect(() => { loadAll() }, [loadAll])
+  useEffect(() => { authApi.me().then((r) => setUserId(r.data.id)).catch(() => {}) }, [])
+
+  // Rol yüklenene kadar da salt-okunur: otomatik kayıtlar yetkisiz tetiklenmesin
+  const readOnly = !canEditDesign(myRole)
+
+  const openMembers = async () => {
+    const res = await membersApi.list(pid)
+    setMembers(res.data)
+    setMembersOpen(true)
+  }
 
   // ── React Flow graph ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -272,6 +294,16 @@ export default function ProjectEditor() {
           <span className="font-medium truncate">{projectName}</span>
         </nav>
 
+        {myRole && !isOwner(myRole) && (
+          <span
+            title={readOnly ? 'Tasarımı düzenleyemezsin; Test Tool senaryoları serbest' : undefined}
+            className="relative flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium
+                       bg-white/10 border border-white/20 text-white/85"
+          >
+            {readOnly ? 'Salt okunur' : ROLE_LABEL[myRole]}
+          </span>
+        )}
+
         {/* Proje sürümü seçici */}
         <div className="relative ml-auto flex items-center gap-1.5">
           <Tag size={14} className="text-white/60" />
@@ -291,7 +323,14 @@ export default function ProjectEditor() {
             className="h-8 px-3 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 border border-white/15
                        text-white/90 hover:text-white transition-colors"
           >
-            Sürümleri yönet
+            {readOnly ? 'Sürümler' : 'Sürümleri yönet'}
+          </button>
+          <button
+            onClick={openMembers}
+            className="h-8 px-3 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 border border-white/15
+                       text-white/90 hover:text-white transition-colors flex items-center gap-1.5"
+          >
+            <Users size={13} /> Üyeler
           </button>
         </div>
       </header>
@@ -311,6 +350,7 @@ export default function ProjectEditor() {
                 onClose={() => setSelectedInterface(null)}
                 onChanged={refreshInterfaces}
                 onDiscarded={loadAll}
+                readOnly={readOnly}
               />
             ) : (
               <div className="h-full flex flex-col">
@@ -337,6 +377,7 @@ export default function ProjectEditor() {
             onChanged={loadAll}
             mode={typesMode}
             onModeChange={setTypesMode}
+            readOnly={readOnly}
           />
         </div>
 
@@ -425,7 +466,7 @@ export default function ProjectEditor() {
               <CustomMiniMap />
 
               {/* Canvas overlay: ekleme butonları */}
-              <div className="absolute top-3 left-3 z-10 flex gap-2">
+              {!readOnly && <div className="absolute top-3 left-3 z-10 flex gap-2">
                 <button
                   onClick={() => { setAddCompOpen(true); setCompName('') }}
                   className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium
@@ -445,7 +486,7 @@ export default function ProjectEditor() {
                 >
                   <Plus size={13} className="text-brand" /> Arayüz
                 </button>
-              </div>
+              </div>}
             </ReactFlow>
           </div>
 
@@ -576,7 +617,32 @@ export default function ProjectEditor() {
         onSelect={setSelectedReleaseId}
         onChanged={loadReleases}
         onClose={() => setReleasesOpen(false)}
+        readOnly={readOnly}
       />
+
+      <Modal tone="light" size="lg" open={membersOpen} onClose={() => setMembersOpen(false)} title="Proje üyeleri">
+        <MembersEditor
+          members={members}
+          currentUserId={userId}
+          readOnly={!isOwner(myRole)}
+          onAdd={async (u, role) => {
+            const r = await membersApi.add(pid, u.id, role)
+            setMembers((ms) => [...ms, r.data].sort((a, b) => a.username.localeCompare(b.username)))
+          }}
+          onRoleChange={async (id, role) => {
+            const r = await membersApi.update(pid, id, role)
+            setMembers((ms) => ms.map((m) => (m.user_id === id ? r.data : m)))
+            if (id === userId) loadAll()  // kendi rolü değişti → yetkiler de değişir
+          }}
+          onRemove={async (id) => {
+            await membersApi.remove(pid, id)
+            setMembers((ms) => ms.filter((m) => m.user_id !== id))
+          }}
+        />
+        {!isOwner(myRole) && (
+          <p className="mt-3 text-xs text-ink-mute">Üyeleri yalnızca proje sahipleri değiştirebilir.</p>
+        )}
+      </Modal>
 
       {/* Add Component Modal */}
       <Modal tone="light" open={addCompOpen} onClose={() => setAddCompOpen(false)} title="Bileşen ekle">
