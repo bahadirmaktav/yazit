@@ -57,11 +57,8 @@ int main() {
     auto channel = std::make_shared<yazit::TcpServerChannel>(9100);
     channel->setReconnectInterval(std::chrono::seconds(1));
 
-    // One link per channel; every service talking to Robot over it attaches to the link
-    auto link = std::make_shared<ServiceLink>(channel);
-
     ControllerReceiver receiver;
-    Controller_Robot_Motion svc(link, receiver);
+    Controller_Robot_Motion svc(channel, receiver);
     receiver.svc = &svc;
 
     channel->open();
