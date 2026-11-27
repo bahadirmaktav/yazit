@@ -78,6 +78,17 @@ export interface InterfaceDraft {
   affected_interfaces: { id: number; name: string; types: string[] }[]
 }
 
+export interface DiscardPreview {
+  /** Dönülecek versiyon (son kaydedilen) */
+  version: number
+  has_changes: boolean
+  /** Geri alınacak değişiklikler (kaydet diyaloğundakiyle aynı yönde) */
+  changes: ContractChange[]
+  /** Tanımı versiyondaki haline dönecek ya da yeniden oluşturulacak ortak tipler */
+  restored_types: string[]
+  affected_interfaces: { id: number; name: string; reasons: string[] }[]
+}
+
 export interface ReleaseEntry {
   interface_id: number
   interface_version_id: number

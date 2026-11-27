@@ -328,6 +328,7 @@ export default function ProjectEditor() {
                 customTypeNames={customTypeNames}
                 onClose={() => setSelectedInterface(null)}
                 onChanged={refreshInterfaces}
+                onDiscarded={loadAll}
               />
             ) : (
               <div className="h-full flex flex-col">

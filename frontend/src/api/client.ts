@@ -1,6 +1,6 @@
 import axios from 'axios'
 import type {
-  CodePreview, Component, CustomType, Interface, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
+  CodePreview, Component, CustomType, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
   Parameter, Project, ProjectRelease, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
 } from './types'
 
@@ -194,6 +194,11 @@ export const versionsApi = {
     api.get<InterfaceDraft>(`/projects/${projectId}/interfaces/${interfaceId}/versions/draft`),
   create: (projectId: number, interfaceId: number, data: { number?: number; note?: string }) =>
     api.post<InterfaceVersion>(`/projects/${projectId}/interfaces/${interfaceId}/versions/`, data),
+  discardPreview: (projectId: number, interfaceId: number) =>
+    api.get<DiscardPreview>(`/projects/${projectId}/interfaces/${interfaceId}/versions/discard`),
+  /** Kaydedilmemiş değişiklikleri atıp güncel hali son versiyona döndürür */
+  discard: (projectId: number, interfaceId: number) =>
+    api.post<DiscardPreview>(`/projects/${projectId}/interfaces/${interfaceId}/versions/discard`),
   /** fromId yoksa boş sözleşmeden, toId yoksa güncel halden */
   compare: (projectId: number, interfaceId: number, fromId: number | null, toId: number | null) =>
     api.get<VersionCompare>(`/projects/${projectId}/interfaces/${interfaceId}/versions/compare`, {

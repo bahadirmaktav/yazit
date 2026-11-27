@@ -14,13 +14,13 @@ interface Props {
   onSaved: () => void
 }
 
-const KIND_TONE: Record<ContractChange['kind'], { label: string; cls: string }> = {
+export const KIND_TONE: Record<ContractChange['kind'], { label: string; cls: string }> = {
   added:   { label: 'Eklendi',   cls: 'bg-emerald-50 text-emerald-700 border-emerald-200/70' },
   removed: { label: 'Silindi',   cls: 'bg-rose-50 text-rose-700 border-rose-200/70' },
   changed: { label: 'Değişti',   cls: 'bg-amber-50 text-amber-700 border-amber-200/70' },
 }
 
-const TARGET_LABEL: Record<ContractChange['target'], string> = {
+export const TARGET_LABEL: Record<ContractChange['target'], string> = {
   interface: 'Arayüz', component: 'Bileşen', service: 'Servis', message: 'Mesaj', type: 'Tip',
 }
 

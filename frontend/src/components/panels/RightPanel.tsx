@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeftRight, Braces, ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, GripVertical, Layers,
-  MousePointerClick, Pencil, Plus, Trash2, X,
+  MousePointerClick, Pencil, Plus, Trash2, Undo2, X,
 } from 'lucide-react'
 import {
   DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors,
@@ -12,6 +12,7 @@ import {
   SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import DiscardChangesModal from '../versioning/DiscardChangesModal'
 import SaveVersionModal from '../versioning/SaveVersionModal'
 import VersionHistoryModal from '../versioning/VersionHistoryModal'
 import { formatVersionDate, versionLabel } from '../../lib/versionStatus'
@@ -81,9 +82,13 @@ interface Props {
   onClose: () => void
   /** Arayüz içeriği ya da versiyonu değişti (versiyon/taslak durumunu yenilemek için). */
   onChanged: () => void
+  /** Taslak geri alındı: tipler ve bileşen adları da değişmiş olabilir, her şeyi yenile. */
+  onDiscarded: () => void
 }
 
-export default function RightPanel({ projectId, iface, components, customTypeNames, onClose, onChanged }: Props) {
+export default function RightPanel({
+  projectId, iface, components, customTypeNames, onClose, onChanged, onDiscarded,
+}: Props) {
   const [services, setServices] = useState<Service[]>([])
   const [messages, setMessages] = useState<Record<number, Message[]>>({})
   const [parameters, setParameters] = useState<Record<number, Parameter[]>>({})
@@ -96,6 +101,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
   const [editorKey, setEditorKey] = useState(0)
   const [saveOpen, setSaveOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [discardOpen, setDiscardOpen] = useState(false)
 
   const compA = components.find((c) => c.id === iface.component_a_id)
   const compB = components.find((c) => c.id === iface.component_b_id)
@@ -336,6 +342,16 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
           >
             {versionLabel(iface)}
           </button>
+          {iface.has_draft_changes && iface.latest_version !== null && (
+            <button
+              onClick={() => setDiscardOpen(true)}
+              title={`Kaydedilmemiş değişiklikleri at, v${iface.latest_version} haline dön`}
+              className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium border border-edge
+                         bg-white text-ink-soft hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition"
+            >
+              <Undo2 size={13} /> Geri al
+            </button>
+          )}
           <button
             onClick={() => setSaveOpen(true)}
             disabled={!iface.has_draft_changes}
@@ -357,6 +373,17 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
         iface={iface}
         onClose={() => setSaveOpen(false)}
         onSaved={onChanged}
+      />
+      <DiscardChangesModal
+        open={discardOpen}
+        projectId={projectId}
+        iface={iface}
+        onClose={() => setDiscardOpen(false)}
+        onDiscarded={() => {
+          setEditor(null)
+          loadServices()
+          onDiscarded()
+        }}
       />
       <VersionHistoryModal
         open={historyOpen}
