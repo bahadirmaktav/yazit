@@ -4,8 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
 from app.routers import (
-    auth, codegen, components, interfaces, messages, parameters, projects, releases, scenarios,
-    services, types, versions,
+    auth, codegen, components, interfaces, members, messages, parameters, projects, releases,
+    scenarios, services, types, users, versions,
 )
 
 # Tabloları oluştur (SQLite — migration gerekmez)
@@ -74,6 +74,8 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(projects.router)
+app.include_router(members.router)
+app.include_router(users.router)
 app.include_router(components.router)
 app.include_router(interfaces.router)
 app.include_router(services.router)
