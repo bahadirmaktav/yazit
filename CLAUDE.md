@@ -132,10 +132,10 @@ Güncellemeler `PATCH` ile yapılır.
 - `contract.build_contract()` arayüzün sözleşmesini üretir: bileşen adları, servisler, mesajlar (ID dahil), parametreler ve arayüzün **dolaylı kullandığı custom type'ların tam tanımları**. `contract_hash` bunun kanonik JSON'unun sha256'sıdır. Ortak bir tip değişince onu kullanan her arayüz taslak durumuna düşer (`affected_interfaces`). Sözleşmedeki tipler **ada göre** sıralıdır (DB ID'sine bağlı değil; startup'ta `_normalize_version_contracts()` eski snapshot'ları bu sıraya çevirip hash'i yeniden hesaplar).
 - **Taslağı geri alma** (`service.restore_interface`, UI'da "Geri al"): arayüzün servis/mesaj/parametreleri snapshot'tan baştan yazılır, mesajlar **aynı ID'leriyle** geri gelir; snapshot'taki tipler projede adlarıyla eşlenip tanımları geri yazılır (silinmişse yeniden oluşturulur, diğer tiplere dokunulmaz); arayüz ve bileşen adları da döner. Ortak tip / bileşen adı başka arayüzleri etkiliyorsa önizleme bunları listeler. Sonuç hash'i snapshot'la tutmazsa işlem rollback edilir (409).
 - `InterfaceOut.latest_version` / `has_draft_changes` liste route'unda güncel hash ile son versiyonun hash'i karşılaştırılarak hesaplanır (hiç versiyon yoksa taslak sayılır).
-- `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, sistem mesajlarına ayrılmış; `0xFF00` = sözleşme mesajı). Boş servis/arayüz yalnızca `warning`.
+- `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, sistem mesajlarına ayrılmış; `0xFF00` = arayüz handshake'i). Boş servis/arayüz yalnızca `warning`.
 - Proje sürümü kullanıcının adlandırdığı bir seçkidir: her arayüz için bir versiyon, her zaman düzenlenebilir. Editör üst bandında seçilen sürüm (yalnızca UI state'i, varsayılan en yenisi) `frontend/src/lib/versionStatus.ts` ile rozetlere çevrilir: sürümdeki versiyon güncel değilse, taslak değişiklik varsa ya da arayüz sürümde yoksa arayüz listesinde, canvas kenarında ve iki bileşen kartında amber işaret çıkar.
 - Zamanlar API'de UTC `...Z` döner (SQLite tz saklamaz).
-- Kod üretimi her zaman güncel halden yapılır (sürümden üretim yok). Üretilen koda arayüzün güncel sözleşmesi gömülür (aşağıda "Sözleşme kontrolü"); `InterfaceOut.contract_hash` aynı hash'i döner. Hash bileşen/arayüz/mesaj ID'lerini de içerdiği için başka bir DB'de kurulan aynı görünümlü proje farklı hash verir.
+- Kod üretimi her zaman güncel halden yapılır (sürümden üretim yok). Üretilen koda handshake için versiyon ve hash'in ilk 8 baytı gömülür (aşağıda "Arayüz handshake'i"); `InterfaceOut.contract_hash` tam hash'i döner. Hash bileşen/arayüz/mesaj ID'lerini de içerdiği için başka bir DB'de kurulan aynı görünümlü proje farklı hash verir.
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
@@ -162,7 +162,6 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 | Dosya | Açıklama |
 |---|---|
 | `Serializer.hpp` | `write_be` / `read_be` template helpers (float dahil) |
-| `Contract.hpp` | Sözleşme mesajı (`0xFF00`) encode/decode, `ContractInfo` / `ContractPolicy` / `ContractStatus`, `describe_contract` |
 | `Types.hpp` | Proje genelinde struct/enum/bitfield tanımları (custom type varsa) |
 | `{A}_{B}_{Svc}.hpp/.cpp` | Somut servis sınıfı — `send*()` metodları + gelen mesaj dispatch'i |
 | `I{A}_{B}_{Svc}Sender.hpp` | Outgoing mesajlar için pure virtual interface (mock testleri için) |
@@ -170,13 +169,20 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 | `CMakeLists.txt` | `YAZIT_COMM_DIR` değişkeni üzerinden `add_subdirectory` ile comm-lib'i alır; `_iface` yalnızca `yazit-channel`'a, `_example` ayrıca `yazit-comm`'a linklenir |
 | `example.cpp` | Kanal kurulumu için iskelet kod |
 
-Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
+Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` ile `setConnectedHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
 
-**Sözleşme kontrolü.** Her servis `static const ContractInfo kContract` taşır: arayüz adı, versiyon (güncel hal son kaydedilmiş versiyonla aynıysa onun numarası, değilse `0` = kaydedilmemiş) ve sözleşmenin sha256'sı (`versioning/service.live_contract_info`). Kontrol sıradan bir mesajdır; yalnızca `IChannel::send` ve message handler'dan geçer, bağlantı durumu API'si kullanılmaz. Bu yüzden ID+payload taşıyan her adaptörle ek kod gerekmeden çalışır.
-- Payload (`0xFF00`): `[u8 format=1][u8 flags, bit0=reply][string arayüz adı][u32 version][32B sha256]`. Eşleşmeye yalnızca hash karar verir.
-- "Bağlandı" anını uygulama bilir: her bağlantıda `svc.announceContract()` çağırır (durum `Unknown`'a döner, hello gider). Reply bayrağı olmayan hello'ya karşı taraf bir kez cevap verir; tek tarafın çağırması yeterli.
-- `setContractPolicy`: `Strict` (varsayılan) durum `Matched` olana kadar gelen veri mesajlarını düşürür, `send*()` göndermez; `Permissive` yalnızca bildirir. `setContractHandler` sonuç değiştiğinde receive thread'inden çağrılır; handler yoksa uyuşmazlık `std::cerr`'e yazılır. İkisi de `open()`'dan önce set edilir.
-- Kısıt: kanalın tek message handler'ı olduğundan kontrol de kanal başına tek servis varsayımıyla çalışır.
+**Arayüz handshake'i.** Kanal bağlanınca (`IChannel::setConnectedHandler`) her servis karşı tarafa bir handshake mesajı gönderir; iki taraf da gönderir, cevap mantığı yok. Mesaj `0xFF00` (`kHandshakeId`), normal mesajlar gibi `write_be`/`read_be` ile yazılır:
+```
+uint32 interface_id   // arayüzün DB ID'si (kInterfaceId)
+uint32 sender_id      // gönderen bileşenin DB ID'si (kLocalComponentId)
+uint32 version        // güncel hal son kaydedilmiş versiyonla aynıysa o numara, değilse 0
+uint64 contract_hash  // sözleşme sha256'nın ilk 8 baytı (kContractHash)
+```
+- Hash `versioning/service.live_contract_info()` → `contract.build_contract()` + `contract_hash()`'ten gelir (aşağıdaki "Versiyonlama"); iki taraf aynı hash'i taşır.
+- Alıcı sırayla kontrol eder ve ilk hatayı `std::cerr`'e yazar: yanlış arayüz (`interface_id`), yanlış bileşen (`sender_id` ≠ `kRemoteComponentId`; aynı tarafın bağlanması burada yakalanır), versiyon farkı, aynı versiyon ama farklı hash. Uyumluysa `handshake ok` (`std::cout`).
+- Uyumlu olana kadar (`isPeerCompatible()`) `send*()` göndermez, gelen veri mesajları düşer. Her yeni bağlantıda durum sıfırlanır ve handshake yeniden gider.
+- Başka bir kütüphane için adaptörün tek ek yükümlülüğü bağlanınca connected handler'ı çağırmak.
+- Kısıt: kanalın tek message/connected handler'ı olduğundan handshake de kanal başına tek servis varsayımıyla çalışır.
 
 **Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir. Silinen bir mesajın ID'si tekrar verilmez: `Message` insert'inde ID `id_counters` tablosundaki sayaçtan atanır (`models.py`'deki `before_insert` listener'ı; sayaç startup'ta mevcut en büyük ID ile tohumlanır) — aksi halde eski versiyon snapshot'larındaki bir ID başka bir mesajı gösterirdi.
 
@@ -198,6 +204,7 @@ Her iki implementation simetrik API sunar:
 ```cpp
 channel->setMessageHandler(...);   // gelen mesaj callback'i
 channel->setStateHandler(...);     // state geçiş callback'i
+channel->setConnectedHandler(...); // her bağlantı kurulduğunda, ilk mesajdan önce (üretilen servisler handshake için kullanır)
 channel->setReconnectInterval(...); // 0 = reconnect yok (default)
 channel->open();    // non-blocking, background worker thread başlatır
 channel->close();   // thread'i join'ler, state'i Idle'a döndürür
@@ -235,9 +242,9 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 
 - **Yerel test ajanı çekmecesi** (üst bant → "Yerel test ajanı", kütüphaneyle aynı sağ çekmece; aynı anda biri açık): bağlantı + günlük (son 500 olay, kaydı duraklat/temizle/dışa aktar). "Mesajlar" görünümü (`components/testtool/MessageLog.tsx`) olayları adım satırı biçiminde gösterir: IN'de gönderilen değerler UI'daki plandan (`runPlansRef`), OUT'ta ajanın çözdüğü değerler (`run.step.result.values`, uyuşmayanlar beklenenle birlikte), beklenmeyen frame'ler ham bayt olarak (`run.message.observed.payloadHex`, ilk 256 bayt). "Tüm olaylar" ham JSON.
 
-Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.link.contract`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`. OUT adımı zaman aşımına uğrarsa da `run.step.result` (`status: failed`, `reason`) gönderilir.
+Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.link.handshake`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`. OUT adımı zaman aşımına uğrarsa da `run.step.result` (`status: failed`, `reason`) gönderilir.
 
-**Sözleşme kontrolü (ajan).** UI run başında arayüzleri tazeler ve her linke aktif bileşen ile o peer arasındaki arayüzlerden `contracts: [{interface, version, hash}]` ekler. Ajan `0xFF00` frame'lerini adım kuyruğuna koymadan işler: reply değilse UI'daki bilgiyle cevaplar, hash'i karşılaştırır ve `run.link.contract` (`matched` | `mismatched` | `unknown_interface` | `no_response`, `local`, `peer`) yayınlar. Link açılınca her sözleşme için kendisi de hello gönderir ve adımlardan önce 2 sn bekler; `mismatched` run'ı düşürür, cevap gelmemesi yalnızca uyarıdır (Permissive ya da eski kod). Günlükte "Sözleşme" satırı olarak görünür. Strict moddaki bileşen ajan cevap vermeden mesajlaşmadığından, `contracts`'sız (eski) planlarda bileşen veri alışverişine başlamaz.
+**Handshake (ajan).** UI run başında arayüzleri tazeler ve her linke aktif bileşen ile o peer arasındaki arayüzlerden `handshakes: [{interfaceId, interfaceName, localId (simüle peer), remoteId (gerçek bileşen), version, hash (16 hex)}]` ekler. Link açılınca ajan her biri için simüle peer adına handshake gönderir; bileşenden gelen `0xFF00` frame'leri adım kuyruğuna girmeden üretilen kodla aynı sırayla kontrol edilir ve `run.link.handshake` (`ok` | `wrong_interface` | `wrong_component` | `version_mismatch` | `contract_mismatch` | `no_response`, `expected`, `peer`) yayınlanır. Adımlardan önce 2 sn beklenir; `ok` dışındaki sonuç run'ı düşürür, handshake gelmemesi yalnızca uyarıdır. Günlükte "Handshake" satırı olarak görünür.
 
 ## Conventions
 
