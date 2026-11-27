@@ -598,6 +598,17 @@ export default function TestToolRunnerPage() {
   const totalScenarios = Object.values(scenariosByComponent).reduce((n, list) => n + list.length, 0)
   const componentName = (id: number) => componentById[id]?.name ?? `#${id}`
   const systemLabel = (m: SystemMessageMeta) => `${m.serviceName}: ${componentName(m.senderId)} → ${componentName(m.receiverId)} · ${m.messageName}`
+  // Step row label: "Service/Message", unless the user renamed the step (auto titles from
+  // older versions were "Svc/Peer/Msg" and "Svc: A → B · Msg")
+  const stepLabel = (title: string, m: SystemMessageMeta | undefined) => {
+    if (!m) return title
+    const auto =
+      title === 'Test Adimi' ||
+      title === `${m.serviceName}/${m.messageName}` ||
+      title === systemLabel(m) ||
+      (title.startsWith(`${m.serviceName}/`) && title.endsWith(`/${m.messageName}`) && title.split('/').length === 3)
+    return auto ? `${m.serviceName}/${m.messageName}` : title
+  }
   const systemMessages = Object.values(systemMeta)
   const messageParameters = (messageId: number) =>
     (messagesByComponent[systemMeta[messageId]?.senderId ?? -1] ?? []).find((m) => m.id === messageId)?.parameters ?? []
@@ -1310,11 +1321,7 @@ export default function TestToolRunnerPage() {
                       className="flex items-center gap-1.5 flex-1 min-w-0"
                     >
                       {st.expanded ? <ChevronDown size={13} className="text-ink-mute flex-shrink-0" /> : <ChevronRight size={13} className="text-ink-mute flex-shrink-0" />}
-                      {cardId === null ? (
-                        <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-px rounded text-[10px] font-semibold border bg-violet-50 text-violet-700 border-violet-200">
-                          {meta ? <>{componentName(meta.senderId)} <ArrowRight size={10} /> {componentName(meta.receiverId)}</> : '?'}
-                        </span>
-                      ) : skipped ? (
+                      {cardId === null && system ? null : skipped ? (
                         <span className="flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border bg-canvas text-ink-mute border-edge">Atlanır</span>
                       ) : (
                         <span
@@ -1325,9 +1332,7 @@ export default function TestToolRunnerPage() {
                         </span>
                       )}
                       <span className="text-sm text-ink flex-1 text-left truncate" title={skipped && projected && !projected.runnable ? SKIP_REASON_TEXT[projected.reason] : undefined}>
-                        {cardId !== null && system && st.messageId
-                          ? (messagesByComponent[cardId] ?? []).find((m) => m.id === st.messageId)?.label ?? st.title
-                          : st.title}
+                        {stepLabel(st.title, meta)}
                       </span>
                     </button>
                     {!readOnly && (
@@ -1347,6 +1352,11 @@ export default function TestToolRunnerPage() {
                           <Trash2 size={12} />
                         </button>
                       </>
+                    )}
+                    {meta && (
+                      <span className="flex-shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-mute whitespace-nowrap" title="Gönderen → Alıcı">
+                        {componentName(meta.senderId)} <ArrowRight size={10} /> {componentName(meta.receiverId)}
+                      </span>
                     )}
                   </div>
                   {skipped && projected && !projected.runnable && (
