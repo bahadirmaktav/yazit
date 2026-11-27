@@ -1,6 +1,6 @@
 import axios from 'axios'
 import type {
-  CodePreview, Component, CustomType, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
+  Component, CustomType, GeneratedFile, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
   Parameter, Project, ProjectRelease, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
 } from './types'
 
@@ -166,11 +166,10 @@ export const scenarioEntriesApi = {
 }
 
 export const codegenApi = {
-  /** releaseId verilirse kod o proje sürümündeki arayüz versiyonlarından üretilir. */
-  generate: async (projectId: number, componentId: number, componentName: string, releaseId?: number | null) => {
+  generate: async (projectId: number, componentId: number, componentName: string) => {
     const response = await api.get(
       `/projects/${projectId}/components/${componentId}/generate`,
-      { responseType: 'blob', params: releaseId ? { release_id: releaseId } : undefined },
+      { responseType: 'blob' },
     )
     const url = URL.createObjectURL(response.data)
     const a = document.createElement('a')
@@ -179,9 +178,8 @@ export const codegenApi = {
     a.click()
     URL.revokeObjectURL(url)
   },
-  preview: (projectId: number, componentId: number, releaseId?: number | null) =>
-    api.get<CodePreview>(`/projects/${projectId}/components/${componentId}/preview`,
-      { params: releaseId ? { release_id: releaseId } : undefined }),
+  preview: (projectId: number, componentId: number) =>
+    api.get<{ files: GeneratedFile[] }>(`/projects/${projectId}/components/${componentId}/preview`),
 }
 
 // ---------------------------------------------------------------------------

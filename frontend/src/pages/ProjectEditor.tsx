@@ -11,8 +11,8 @@ import {
   Workflow,
 } from 'lucide-react'
 
-import { apiErrorMessage, codegenApi, componentsApi, interfacesApi, projectsApi, releasesApi, typesApi } from '../api/client'
-import type { CodePreview, Component, CustomType, Interface, ProjectRelease } from '../api/types'
+import { codegenApi, componentsApi, interfacesApi, projectsApi, releasesApi, typesApi } from '../api/client'
+import type { Component, CustomType, GeneratedFile, Interface, ProjectRelease } from '../api/types'
 import ReleasesModal from '../components/versioning/ReleasesModal'
 import { componentReleaseWarnings, interfaceReleaseInfo, versionLabel } from '../lib/versionStatus'
 import ComponentNode from '../components/canvas/ComponentNode'
@@ -81,10 +81,7 @@ export default function ProjectEditor() {
   // Right panel tabs
   const [rightTab, setRightTab] = useState<'canvas' | 'code' | 'test'>('canvas')
   const [previewComponent, setPreviewComponent] = useState<Component | null>(null)
-  const [preview, setPreview] = useState<CodePreview | null>(null)
-  const [previewError, setPreviewError] = useState('')
-  // Kod üretim kaynağı: null = güncel hal, aksi halde proje sürümü
-  const [codeReleaseId, setCodeReleaseId] = useState<number | null>(null)
+  const [previewFiles, setPreviewFiles] = useState<GeneratedFile[]>([])
 
   // Modals
   const [addCompOpen, setAddCompOpen] = useState(false)
@@ -121,10 +118,6 @@ export default function ProjectEditor() {
   }, [pid])
 
   const selectedRelease = releases.find((r) => r.id === selectedReleaseId) ?? null
-  // Kod önizlemesinin kaynağı olan sürüm silinirse güncel hale dön
-  useEffect(() => {
-    if (codeReleaseId !== null && !releases.some((r) => r.id === codeReleaseId)) setCodeReleaseId(null)
-  }, [releases, codeReleaseId])
   // Seçili arayüzün güncel durumu (latest_version / has_draft_changes) listeden gelir
   const currentInterface = selectedInterface
     ? interfaces.find((i) => i.id === selectedInterface.id) ?? selectedInterface
@@ -234,26 +227,15 @@ export default function ProjectEditor() {
     loadAll()
   }
 
-  const handlePreview = async (c: Component, releaseId: number | null = codeReleaseId) => {
+  const handlePreview = async (c: Component) => {
+    const res = await codegenApi.preview(pid, c.id)
+    setPreviewFiles(res.data.files)
     setPreviewComponent(c)
     setRightTab('code')
-    setPreview(null)
-    setPreviewError('')
-    try {
-      const res = await codegenApi.preview(pid, c.id, releaseId)
-      setPreview(res.data)
-    } catch (err) {
-      setPreviewError(apiErrorMessage(err, 'Kod üretilemedi'))
-    }
-  }
-
-  const handleCodeReleaseChange = (id: number | null) => {
-    setCodeReleaseId(id)
-    if (previewComponent) handlePreview(previewComponent, id)
   }
 
   const handleDownload = async (c: Component) => {
-    await codegenApi.generate(pid, c.id, c.name, codeReleaseId)
+    await codegenApi.generate(pid, c.id, c.name)
   }
 
   const customTypeNames = useMemo(() => customTypes.map((t) => t.name), [customTypes])
@@ -398,11 +380,7 @@ export default function ProjectEditor() {
               <CodePreviewPanel
                 key={previewComponent.id}
                 component={previewComponent}
-                preview={preview}
-                error={previewError}
-                releases={releases}
-                releaseId={codeReleaseId}
-                onReleaseChange={handleCodeReleaseChange}
+                files={previewFiles}
                 onDownload={() => handleDownload(previewComponent)}
               />
             </div>

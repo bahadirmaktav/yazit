@@ -28,8 +28,6 @@ export interface Interface {
   has_draft_changes: boolean
   /** En son versiyonun kayıt zamanı (UTC ISO-8601). */
   latest_version_date: string | null
-  /** Güncel halin sözleşme hash'i (sha256 hex). */
-  contract_hash: string
 }
 
 // ---------------------------------------------------------------------------
@@ -149,25 +147,6 @@ export interface TypeField {
 export interface GeneratedFile {
   name: string
   content: string
-}
-
-/** Üretilen koda gömülen arayüz versiyonu */
-export interface CodegenInterface {
-  interface_id: number
-  name: string
-  /** 0 = kaydedilmemiş taslak */
-  version: number
-  version_date: string
-  contract_hash: string
-  draft: boolean
-}
-
-export interface CodePreview {
-  files: GeneratedFile[]
-  source: { kind: 'live' } | { kind: 'release'; release_id: number; release_name: string }
-  interfaces: CodegenInterface[]
-  /** Sürümden üretimde, sürümde olmadığı için atlanan arayüzler */
-  skipped: string[]
 }
 
 export interface CustomType {

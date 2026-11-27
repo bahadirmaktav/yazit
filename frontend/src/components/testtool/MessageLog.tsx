@@ -56,21 +56,7 @@ export type LogRun = {
   reason?: string
 }
 
-/** Bir linkte sözleşme el sıkışmasının sonucu (ajanın run.link.handshake olayı). */
-export type LogHandshake = {
-  kind: 'handshake'
-  key: string
-  ts: string
-  runId: string
-  peerName: string
-  /** ok: hash eşleşti · mismatch: farklı sözleşme (run durur) · missing: bileşen el sıkışma göndermedi */
-  status: 'ok' | 'mismatch' | 'missing'
-  /** Bileşenin bildirdiği ve ajanın beklediği sözleşmelerin kısa açıklaması */
-  component?: string
-  expected: string
-}
-
-export type LogEntry = LogMessage | LogRun | LogHandshake
+export type LogEntry = LogMessage | LogRun
 
 
 const typeCls = 'font-mono text-brand-focus'
@@ -238,38 +224,10 @@ function RunDivider({ r }: { r: LogRun }) {
   )
 }
 
-const HANDSHAKE_STATUS: Record<LogHandshake['status'], { text: string; cls: string }> = {
-  ok:       { text: 'sözleşme doğrulandı', cls: 'text-emerald-600' },
-  mismatch: { text: 'sözleşme uyumsuz', cls: 'text-rose-600' },
-  missing:  { text: 'el sıkışma gelmedi', cls: 'text-amber-600' },
-}
-
-function HandshakeRow({ h }: { h: LogHandshake }) {
-  const st = HANDSHAKE_STATUS[h.status]
-  const detail = h.status === 'missing'
-    ? `Bileşen el sıkışma göndermedi (eski üretilmiş kod olabilir). Beklenen: ${h.expected}`
-    : `Bileşen: ${h.component ?? '?'} · beklenen: ${h.expected}`
-  return (
-    <div className="flex items-center gap-2 py-1.5" title={detail}>
-      <span className="font-mono text-[10px] text-ink-mute w-[52px] flex-shrink-0 pl-1">{new Date(h.ts).toLocaleTimeString()}</span>
-      <span className="h-px w-4 bg-edge flex-shrink-0" />
-      <span className="text-[11px] text-ink-soft truncate min-w-0">
-        <span className="font-medium">{h.peerName}</span> linki · <span className={`font-medium ${st.cls}`}>{st.text}</span>
-        <span className="text-ink-mute"> — {h.status === 'missing' ? `beklenen ${h.expected}` : h.component ?? '?'}</span>
-      </span>
-      <span className="h-px flex-1 bg-edge" />
-    </div>
-  )
-}
-
 export default function MessageLog({ entries }: { entries: LogEntry[] }) {
   return (
     <div className="space-y-0.5">
-      {entries.map((e) => (
-        e.kind === 'run' ? <RunDivider key={e.key} r={e} />
-          : e.kind === 'handshake' ? <HandshakeRow key={e.key} h={e} />
-          : <MessageRow key={e.key} m={e} />
-      ))}
+      {entries.map((e) => (e.kind === 'run' ? <RunDivider key={e.key} r={e} /> : <MessageRow key={e.key} m={e} />))}
     </div>
   )
 }
