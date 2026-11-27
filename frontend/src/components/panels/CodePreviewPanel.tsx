@@ -1,7 +1,13 @@
-import { useState } from 'react'
-import { Download, FileCode } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download } from 'lucide-react'
 import type { Component, GeneratedFile } from '../../api/types'
 import { btnPrimary, sectionLabel } from '../ui/styles'
+import { highlightLines } from '../../lib/highlight'
+import FileIcon, { fileKind } from './FileIcon'
+
+const MIN_TREE_WIDTH = 140
+/** Kod alanında en az bu kadar yer kalır. */
+const MIN_CODE_WIDTH = 240
 
 interface Props {
   component: Component
@@ -14,17 +20,40 @@ function fileLabel(fullPath: string, componentName: string): string {
   return fullPath.startsWith(prefix) ? fullPath.slice(prefix.length) : fullPath
 }
 
-function fileColor(name: string): string {
-  if (name.endsWith('.hpp') || name.endsWith('.h')) return 'text-sky-600'
-  if (name.endsWith('.cpp') || name.endsWith('.cc')) return 'text-emerald-600'
-  if (name.includes('CMake')) return 'text-amber-600'
-  return 'text-ink-mute'
-}
-
 export default function CodePreviewPanel({ component, files, onDownload }: Props) {
   const [selected, setSelected] = useState<string>(files[0]?.name ?? '')
   const current = files.find((f) => f.name === selected)
-  const lines = (current?.content ?? '').split('\n')
+  const lines = useMemo(() => (current ? highlightLines(current.name, current.content) : []), [current])
+
+  // Dosya listesi ile kod arasındaki ayırıcı sürüklenebilir
+  const [treeWidth, setTreeWidth] = useState(208)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; w: number } | null>(null)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!drag.current) return
+      const max = (bodyRef.current?.clientWidth ?? 800) - MIN_CODE_WIDTH
+      setTreeWidth(Math.max(MIN_TREE_WIDTH, Math.min(max, drag.current.w + e.clientX - drag.current.x)))
+    }
+    const onUp = () => {
+      if (!drag.current) return
+      drag.current = null
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [])
+  const startDrag = (e: React.MouseEvent) => {
+    drag.current = { x: e.clientX, w: treeWidth }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    e.preventDefault()
+  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-white">
@@ -43,9 +72,9 @@ export default function CodePreviewPanel({ component, files, onDownload }: Props
       </div>
 
       {/* Body: file tree + code viewer */}
-      <div className="flex flex-1 overflow-hidden">
+      <div ref={bodyRef} className="flex flex-1 overflow-hidden">
         {/* File tree */}
-        <div className="w-52 flex-shrink-0 border-r border-edge bg-canvas/60 overflow-y-auto p-2 space-y-0.5">
+        <div className="flex-shrink-0 bg-canvas/60 overflow-y-auto p-2 space-y-0.5" style={{ width: treeWidth, maxWidth: `calc(100% - ${MIN_CODE_WIDTH}px)` }}>
           {files.length === 0 ? (
             <p className="text-xs text-ink-mute px-2 py-1">Dosya bulunamadı.</p>
           ) : (
@@ -56,13 +85,13 @@ export default function CodePreviewPanel({ component, files, onDownload }: Props
                 <button
                   key={f.name}
                   onClick={() => setSelected(f.name)}
-                  title={label}
+                  title={`${label} — ${fileKind(label)}`}
                   className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left transition-colors
                     ${isSelected
                       ? 'bg-white border border-edge shadow-sm'
                       : 'border border-transparent hover:bg-white/70'}`}
                 >
-                  <FileCode size={13} className={`flex-shrink-0 ${fileColor(label)}`} />
+                  <FileIcon name={label} />
                   <span className={`text-xs font-mono truncate ${isSelected ? 'text-ink font-medium' : 'text-ink-soft'}`}>
                     {label}
                   </span>
@@ -72,10 +101,20 @@ export default function CodePreviewPanel({ component, files, onDownload }: Props
           )}
         </div>
 
+        {/* Sürüklenebilir ayırıcı */}
+        <div className="relative w-px bg-edge flex-shrink-0 group">
+          <div
+            onMouseDown={startDrag}
+            onDoubleClick={() => setTreeWidth(208)}
+            title="Sürükle · çift tıkla: varsayılan genişlik"
+            className="absolute inset-y-0 -left-1 -right-1 z-20 cursor-col-resize group-hover:bg-brand-focus/30 transition-colors"
+          />
+        </div>
+
         {/* Code viewer */}
-        <div className="flex-1 overflow-auto bg-white">
+        <div className="flex-1 min-w-0 overflow-auto bg-white">
           {current ? (
-            <table className="w-full border-collapse text-[12.5px] leading-[1.6] font-mono">
+            <table className="code-hl w-full border-collapse text-[12.5px] leading-[1.6] font-mono">
               <tbody>
                 {lines.map((line, i) => (
                   <tr key={i} className="hover:bg-brand-focus/[0.04]">
@@ -85,9 +124,10 @@ export default function CodePreviewPanel({ component, files, onDownload }: Props
                     >
                       {i + 1}
                     </td>
-                    <td className="text-[#1f2330] pr-4 whitespace-pre align-top">
-                      {line || ' '}
-                    </td>
+                    <td
+                      className="text-[#1f2330] pr-4 whitespace-pre align-top"
+                      dangerouslySetInnerHTML={{ __html: line || ' ' }}
+                    />
                   </tr>
                 ))}
               </tbody>

@@ -59,3 +59,26 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #c4c8d1; border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: #9aa0ab; }
+
+/* Kod önizlemesi sözdizimi renkleri (highlight.js sınıfları, VS Code Light+ esinli) */
+.code-hl .hljs-comment,
+.code-hl .hljs-quote          { color: #3f8a4f; font-style: italic; }
+.code-hl .hljs-keyword,
+.code-hl .hljs-literal,
+.code-hl .hljs-selector-tag   { color: #1d4ed8; }
+.code-hl .hljs-type,
+.code-hl .hljs-built_in,
+.code-hl .hljs-title.class_   { color: #0f7f8c; }
+.code-hl .hljs-string,
+.code-hl .hljs-char           { color: #a31515; }
+.code-hl .hljs-number         { color: #0b7a55; }
+.code-hl .hljs-meta           { color: #9333ea; }
+.code-hl .hljs-meta .hljs-keyword { color: #9333ea; }
+.code-hl .hljs-meta .hljs-string  { color: #a31515; }
+.code-hl .hljs-title.function_,
+.code-hl .hljs-function .hljs-title { color: #7a5b0f; }
+.code-hl .hljs-variable,
+.code-hl .hljs-template-variable,
+.code-hl .hljs-params         { color: #1f3a8a; }
+.code-hl .hljs-symbol,
+.code-hl .hljs-attr           { color: #b45309; }
