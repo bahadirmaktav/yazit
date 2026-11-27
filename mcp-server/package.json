@@ -1,0 +1,28 @@
+{
+  "name": "yazit-mcp",
+  "version": "0.1.0",
+  "description": "Yazit MCP server: lets AI assistants read and draft-edit Yazit interface definitions",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "yazit-mcp": "dist/yazit-mcp.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && node dist/yazit-mcp.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "archiver": "^7.0.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}
