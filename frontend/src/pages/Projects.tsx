@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, Boxes, ChevronDown, LogOut, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { authApi, projectsApi } from '../api/client'
+import { apiErrorMessage, authApi, membersApi, projectsApi } from '../api/client'
 import { useAuthStore } from '../store/authStore'
-import type { Project } from '../api/types'
+import type { Project, ProjectMember, ProjectRole } from '../api/types'
 import Modal from '../components/ui/Modal'
 import Logo from '../components/ui/Logo'
+import MembersEditor from '../components/projects/MembersEditor'
+import { ROLE_LABEL, isOwner } from '../lib/roles'
 
 const inputClass =
   'w-full bg-canvas border border-edge rounded-lg px-3.5 py-2.5 text-[15px] text-ink ' +
@@ -45,6 +47,7 @@ export default function Projects() {
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [username, setUsername] = useState('')
+  const [userId, setUserId] = useState<number | null>(null)
   const [menuFor, setMenuFor] = useState<number | null>(null)
   const [userMenu, setUserMenu] = useState(false)
 
@@ -53,6 +56,8 @@ export default function Projects() {
   const [deleteProject, setDeleteProject] = useState<Project | null>(null)
   const [formName, setFormName] = useState('')
   const [formDesc, setFormDesc] = useState('')
+  const [formMembers, setFormMembers] = useState<ProjectMember[]>([])
+  const [formError, setFormError] = useState('')
 
   const searchRef = useRef<HTMLInputElement>(null)
   const logout = useAuthStore((s) => s.logout)
@@ -69,7 +74,7 @@ export default function Projects() {
 
   useEffect(() => {
     load()
-    authApi.me().then((r) => setUsername(r.data.username)).catch(() => {})
+    authApi.me().then((r) => { setUsername(r.data.username); setUserId(r.data.id) }).catch(() => {})
   }, [])
 
   // Açık menüleri dışarı tıklanınca kapat
@@ -104,6 +109,9 @@ export default function Projects() {
   const openCreate = () => {
     setFormName('')
     setFormDesc('')
+    setFormError('')
+    // Oluşturan kişi her zaman sahip; listede yalnızca bilgi olarak görünür
+    setFormMembers(userId !== null ? [{ user_id: userId, username, role: 'OWNER' }] : [])
     setShowCreate(true)
   }
 
@@ -112,21 +120,63 @@ export default function Projects() {
     setEditProject(p)
     setFormName(p.name)
     setFormDesc(p.description)
+    setFormError('')
+    setFormMembers([])
+    membersApi.list(p.id).then((r) => setFormMembers(r.data)).catch(() => {})
   }
 
   const handleCreate = async () => {
     if (!formName.trim()) return
-    const res = await projectsApi.create(formName.trim(), formDesc.trim())
-    setShowCreate(false)
-    navigate(`/projects/${res.data.id}`)
+    try {
+      const res = await projectsApi.create(
+        formName.trim(),
+        formDesc.trim(),
+        formMembers.filter((m) => m.user_id !== userId).map(({ user_id, role }) => ({ user_id, role })),
+      )
+      setShowCreate(false)
+      navigate(`/projects/${res.data.id}`)
+    } catch (err) {
+      setFormError(apiErrorMessage(err))
+    }
   }
 
   const handleEdit = async () => {
     if (!editProject || !formName.trim()) return
-    await projectsApi.update(editProject.id, { name: formName.trim(), description: formDesc.trim() })
-    setEditProject(null)
-    load()
+    try {
+      await projectsApi.update(editProject.id, { name: formName.trim(), description: formDesc.trim() })
+      setEditProject(null)
+      load()
+    } catch (err) {
+      setFormError(apiErrorMessage(err))
+    }
   }
+
+  type MemberHandlers = Pick<Parameters<typeof MembersEditor>[0], 'onAdd' | 'onRoleChange' | 'onRemove'>
+
+  /** Oluşturma: üyeler yerelde toplanır, proje ile birlikte gönderilir. */
+  const localMembers: MemberHandlers = {
+    onAdd: (u, role) => setFormMembers((ms) => [...ms, { user_id: u.id, username: u.username, role }]),
+    onRoleChange: (id, role) => setFormMembers((ms) => ms.map((m) => (m.user_id === id ? { ...m, role } : m))),
+    onRemove: (id) => setFormMembers((ms) => ms.filter((m) => m.user_id !== id)),
+  }
+
+  /** Düzenleme: her değişiklik anında kaydedilir. */
+  const liveMembers = (pid: number): MemberHandlers => ({
+    onAdd: async (u, role) => {
+      const r = await membersApi.add(pid, u.id, role)
+      setFormMembers((ms) => [...ms, r.data].sort((a, b) => a.username.localeCompare(b.username)))
+    },
+    onRoleChange: async (id, role: ProjectRole) => {
+      const r = await membersApi.update(pid, id, role)
+      setFormMembers((ms) => ms.map((m) => (m.user_id === id ? r.data : m)))
+      // Kendi sahipliğini bıraktıysa artık düzenleyemez
+      if (id === userId && role !== 'OWNER') { setEditProject(null); load() }
+    },
+    onRemove: async (id) => {
+      await membersApi.remove(pid, id)
+      setFormMembers((ms) => ms.filter((m) => m.user_id !== id))
+    },
+  })
 
   const handleDelete = async () => {
     if (!deleteProject) return
@@ -140,7 +190,14 @@ export default function Projects() {
     navigate('/login')
   }
 
-  const projectForm = (onSubmit: () => void, submitLabel: string, onCancel: () => void) => (
+  const projectForm = (
+    onSubmit: () => void,
+    submitLabel: string,
+    onCancel: () => void,
+    members: MemberHandlers,
+    membersNote: string,
+    lockSelf = false,
+  ) => (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); onSubmit() }}>
       <div className="space-y-2">
         <label className="block text-sm font-medium text-[#2a2e37]">Proje adı</label>
@@ -164,6 +221,11 @@ export default function Projects() {
           className={`${inputClass} resize-none`}
         />
       </div>
+      <div className="pt-1">
+        <MembersEditor members={formMembers} currentUserId={userId} lockSelf={lockSelf} {...members} />
+        <p className="mt-2 text-xs text-ink-mute">{membersNote}</p>
+      </div>
+      {formError && <p className="text-sm text-rose-600">{formError}</p>}
       <div className="flex gap-2 justify-end pt-2">
         <button type="button" onClick={onCancel} className={ghostBtn}>İptal</button>
         <button type="submit" disabled={!formName.trim()} className={primaryBtn}>{submitLabel}</button>
@@ -322,14 +384,19 @@ export default function Projects() {
                                        flex items-center justify-center ${tint(p.id)}`}>
                         {initials(p.name)}
                       </div>
-                      <button
+                      {isOwner(p.my_role) ? <button
                         onClick={(e) => { e.stopPropagation(); setUserMenu(false); setMenuFor(menuFor === p.id ? null : p.id) }}
                         className={`p-1.5 rounded-md text-ink-mute hover:text-ink hover:bg-canvas transition
                           ${menuFor === p.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
                         title="Seçenekler"
                       >
                         <MoreHorizontal size={18} />
-                      </button>
+                      </button> : (
+                        <span className="mt-0.5 px-2 py-0.5 rounded-full bg-canvas border border-edge
+                                         text-[11px] font-medium text-ink-soft">
+                          {ROLE_LABEL[p.my_role]}
+                        </span>
+                      )}
                     </div>
 
                     <div className="mt-4 min-w-0">
@@ -387,12 +454,14 @@ export default function Projects() {
         )}
       </main>
 
-      <Modal tone="light" open={showCreate} onClose={() => setShowCreate(false)} title="Yeni proje">
-        {projectForm(handleCreate, 'Oluştur', () => setShowCreate(false))}
+      <Modal tone="light" size="lg" open={showCreate} onClose={() => setShowCreate(false)} title="Yeni proje">
+        {projectForm(handleCreate, 'Oluştur', () => setShowCreate(false), localMembers,
+          'Üyeler proje oluşturulunca eklenir.', true)}
       </Modal>
 
-      <Modal tone="light" open={!!editProject} onClose={() => setEditProject(null)} title="Projeyi düzenle">
-        {projectForm(handleEdit, 'Kaydet', () => setEditProject(null))}
+      <Modal tone="light" size="lg" open={!!editProject} onClose={() => setEditProject(null)} title="Projeyi düzenle">
+        {editProject && projectForm(handleEdit, 'Kaydet', () => setEditProject(null), liveMembers(editProject.id),
+          'Üye değişiklikleri anında kaydedilir.')}
       </Modal>
 
       <Modal tone="light" open={!!deleteProject} onClose={() => setDeleteProject(null)} title="Projeyi sil">

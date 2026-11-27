@@ -4,10 +4,25 @@ export interface User {
   is_active: boolean
 }
 
+export type ProjectRole = 'VIEWER' | 'EDITOR' | 'OWNER'
+
 export interface Project {
   id: number
   name: string
   description: string
+  /** İsteği yapan kullanıcının bu projedeki rolü */
+  my_role: ProjectRole
+}
+
+export interface UserSummary {
+  id: number
+  username: string
+}
+
+export interface ProjectMember {
+  user_id: number
+  username: string
+  role: ProjectRole
 }
 
 export interface Component {

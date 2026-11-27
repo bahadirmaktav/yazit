@@ -1,7 +1,7 @@
 import axios from 'axios'
 import type {
   Component, CustomType, GeneratedFile, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
-  Parameter, Project, ProjectRelease, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
+  Parameter, Project, ProjectMember, ProjectRelease, ProjectRole, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User, UserSummary,
 } from './types'
 
 const api = axios.create({ baseURL: '/api' })
@@ -37,11 +37,24 @@ export const authApi = {
 // ---------------------------------------------------------------------------
 export const projectsApi = {
   list: () => api.get<Project[]>('/projects/'),
-  create: (name: string, description = '') =>
-    api.post<Project>('/projects/', { name, description }),
+  create: (name: string, description = '', members: { user_id: number; role: ProjectRole }[] = []) =>
+    api.post<Project>('/projects/', { name, description, members }),
   update: (id: number, data: { name?: string; description?: string }) =>
     api.patch<Project>(`/projects/${id}`, data),
   delete: (id: number) => api.delete(`/projects/${id}`),
+}
+
+export const membersApi = {
+  list: (pid: number) => api.get<ProjectMember[]>(`/projects/${pid}/members/`),
+  add: (pid: number, user_id: number, role: ProjectRole) =>
+    api.post<ProjectMember>(`/projects/${pid}/members/`, { user_id, role }),
+  update: (pid: number, user_id: number, role: ProjectRole) =>
+    api.patch<ProjectMember>(`/projects/${pid}/members/${user_id}`, { role }),
+  remove: (pid: number, user_id: number) => api.delete(`/projects/${pid}/members/${user_id}`),
+}
+
+export const usersApi = {
+  search: (q: string) => api.get<UserSummary[]>('/users/', { params: { q } }),
 }
 
 // ---------------------------------------------------------------------------
