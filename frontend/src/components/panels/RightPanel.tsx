@@ -516,7 +516,7 @@ export default function RightPanel({
         </div>
 
         {/* ── Inspector ────────────────────────────────────────────────────── */}
-        <aside className="w-[320px] flex-shrink-0 border-l border-edge bg-canvas/50 overflow-y-auto">
+        <aside className="w-[380px] flex-shrink-0 border-l border-edge bg-canvas/50 overflow-y-auto">
           {editor ? (
             <Inspector
               key={editorKey}
