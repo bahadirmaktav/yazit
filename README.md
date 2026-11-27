@@ -148,11 +148,12 @@ serves it under `/mcp/`.
 
 | Variable                   | Default                         | Meaning                                                   |
 | -------------------------- | ------------------------------- | --------------------------------------------------------- |
-| `IDL_SECRET_KEY`           | an insecure development key     | Signs login tokens. **Always set it on a shared server.** |
+| `YAZIT_SECRET_KEY`         | random, kept in `backend/.secret_key` | Signs login tokens (`IDL_SECRET_KEY` also works)     |
 | `YAZIT_ALLOW_REGISTRATION` | `1`                             | `0` hides sign-up; users are then made with `create_user` |
 | `YAZIT_DATABASE_URL`       | `sqlite:///./idl.db`            | Database the backend uses (relative to `backend/`)        |
 | `YAZIT_MCP_DIST`           | `mcp-server/dist`               | Where the backend finds the MCP package it serves         |
 | `TEST_AGENT_HOST` / `_PORT`| `127.0.0.1` / `8787`            | Address the test agent listens on                         |
+| `TEST_AGENT_ORIGINS`       | none (localhost is always allowed) | Other web addresses of Yazit that may use the test agent, comma-separated |
 
 ## Security
 
@@ -160,8 +161,12 @@ Passwords are stored as bcrypt hashes and logins expire after 8 hours. Personal 
 are stored only as hashes, can be read-only, and can be revoked at any time; they never give
 more rights than their owner has. People see only the projects they are members of.
 
+Without `YAZIT_SECRET_KEY`, the backend makes a random signing key on first start and keeps it
+in `backend/.secret_key`; keep that file private.
+
 The test agent opens TCP connections and listening ports on your machine when you run a
-scenario, and nothing else. Run it only while you are testing.
+scenario, and nothing else. It only accepts browser connections from `localhost`; if your
+Yazit runs at another address, add it to `TEST_AGENT_ORIGINS`. Run it only while you are testing.
 
 ## Status
 

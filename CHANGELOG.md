@@ -42,4 +42,10 @@ First public release.
 - Personal access tokens (optionally read-only) and an MCP server so assistants can read
   projects and add draft changes and test scenarios.
 
+### Security
+- Without `YAZIT_SECRET_KEY`, a random login signing key is generated and kept in
+  `backend/.secret_key`.
+- The test agent accepts browser connections only from localhost and the addresses in
+  `TEST_AGENT_ORIGINS`.
+
 [0.1.0]: https://github.com/bahadirmaktav/yazit/releases/tag/v0.1.0

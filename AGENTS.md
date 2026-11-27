@@ -25,14 +25,15 @@ Yazit (formerly IDL Studio): define component-to-component messaging interfaces 
 - Interface edits are drafts; only `POST .../versions/` freezes a version (contract snapshot + sha256 that includes the transitive custom types, see `backend/app/versioning/contract.py`). Draft changes can be discarded (`POST .../versions/discard`), which rewrites the interface from its latest snapshot keeping message IDs; contract types are ordered by name so a recreated type keeps the hash. Project releases pick one version per interface and stay editable. Code generation uses the live state. On every connect (`IChannel::setConnectedHandler`) each generated service sends a handshake (message `0xFF00`: uint32 interface_id, uint32 sender_id, uint32 version, uint64 first 8 bytes of the contract sha256) written like any other message; the receiver checks interface, sender component, version and hash in that order, logs the first mismatch and exchanges data only after a match. Another transport only has to call the connected handler. The test agent sends and checks the handshakes the UI puts on each link and emits `run.link.handshake`; any mismatch fails the run.
 - Frontend Vite proxy strips the `/api` prefix and forwards to `http://localhost:8000` (`frontend/vite.config.ts`); keep the client base URL as `/api`.
 - Updates use `PATCH`; collection routes have a trailing slash (`POST /projects/`).
-- JWT secret comes from `IDL_SECRET_KEY` with an insecure fallback default (`backend/app/auth/jwt.py`); local dev only.
+- JWT secret comes from `YAZIT_SECRET_KEY` (legacy `IDL_SECRET_KEY`); without it a random key is generated once into `backend/.secret_key` (gitignored, `backend/app/auth/jwt.py`).
+- The test agent only accepts browser WebSocket connections from localhost origins plus `TEST_AGENT_ORIGINS`, since it can open TCP connections and listening ports.
 - Passwords are SHA-256 pre-hashed before bcrypt to stay under bcrypt's length limit; do not "simplify" this unless you migrate stored hashes.
 
 ## Test Tool semantics
 - A scenario belongs to the real component under test; the agent plays the peer.
 - `IN` step: the agent encodes and sends the message to the real component. `OUT` step: the agent waits (7 s) for that `messageId` from the real component and compares decoded params with expected values.
-- One TCP link per run. The agent takes the opposite role of the one configured for the component, and falls back automatically (client refused -> server, port in use -> client).
-- Scenarios, link settings and active components live only in UI state; persist them via per-component `.idltest.json` export/import.
+- A run opens one TCP link per simulated peer (`plan.links[]`). The UI role is the simulated peer's (the agent's) role, with automatic fallback (client refused -> server, port in use -> client).
+- Scenarios are stored in the DB (component and system scenarios); link settings and active components live only in UI state. Export/import uses `.idltest.json`.
 - Known limitation: enum names are resolved to numbers only for top-level `OUT` params; use numeric enum values in `IN` steps and inside structs.
 
 ## Verification focus (no test suite exists)

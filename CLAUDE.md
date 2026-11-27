@@ -59,6 +59,7 @@ cd test-agent
 npm install
 npm start        # ws://127.0.0.1:8787  (TEST_AGENT_HOST / TEST_AGENT_PORT ile değiştirilebilir)
 ```
+Ajan tarayıcı bağlantılarını yalnızca `localhost` / `127.0.0.1` kökeninden kabul eder (başka siteler ajana TCP açtırmasın); Yazit başka adresteyse `TEST_AGENT_ORIGINS=https://...` (virgülle, `*` = hepsi). `Origin` göndermeyen istemciler kabul edilir.
 
 ### MCP sunucusu
 ```bash
@@ -174,7 +175,7 @@ Roller sıralıdır: `VIEWER < EDITOR < OWNER`. Tüm router'lar `require_project
 - Frontend: `lib/roles.ts` (`canEditDesign`, `isOwner`, etiketler); `components/projects/MembersEditor.tsx` proje oluşturma/düzenleme modallarında ve editör üst bandındaki "Üyeler" diyalogunda kullanılır. Okuyucuda editör salt-okunurdur (`RightPanel` / `TypesPanel` / `ReleasesModal` `readOnly` prop'u); Test Tool sayfası rolden bağımsızdır.
 
 ### Auth
-bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
+bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `YAZIT_SECRET_KEY` (eski adı `IDL_SECRET_KEY`) env var'dan okunur; verilmezse rastgele üretilip `backend/.secret_key`'e yazılır (gitignore'da). Testler sabit bir anahtar verir.
 
 **Kişisel erişim token'ları** (`app/auth/api_tokens.py`, `ApiToken` modeli; MCP sunucusu ve betikler için): biçim `yzt_<rastgele>`, DB'de yalnızca sha256'sı durur. `get_current_user` Bearer değeri `yzt_` ile başlıyorsa token tablosuna, değilse JWT'ye bakar; hangi yolla girildiği `request.state.api_token`'da durur. `read_only` token GET/HEAD/OPTIONS dışında 403 alır. Token yönetimi `get_session_user` ile yalnızca oturum JWT'sine açıktır (sızan token yeni token üretemez). `last_used_at` dakikada en fazla bir kez yazılır. Token'lar proje rollerini aşmaz; sahibinin yetkileriyle çalışır.
 
