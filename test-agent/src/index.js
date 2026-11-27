@@ -6,10 +6,13 @@ const PORT = Number(process.env.TEST_AGENT_PORT || 8787)
 const STEP_TIMEOUT_MS = 7000
 const AGENT_VERSION = '0.3.0'
 
-// Sözleşme el sıkışması (üretilen koddaki Handshake.hpp ile aynı düzen)
+// Sözleşme el sıkışması (üretilen koddaki ServiceLink.hpp ile aynı düzen).
+// Bileşen bağlantıda her servisi için bir el sıkışma frame'i gönderir.
 const HANDSHAKE_MSG_ID = 0xff00
-const HANDSHAKE_PROTOCOL = 1
+const HANDSHAKE_PROTOCOL = 2
 const HANDSHAKE_TIMEOUT_MS = 3000
+// İlk el sıkışmadan sonra aynı anda gönderilen diğer servislerinkini toplama süresi
+const HANDSHAKE_SETTLE_MS = 200
 
 const wss = new WebSocketServer({ host: HOST, port: PORT })
 const runs = new Map()
@@ -50,16 +53,7 @@ function encodeHandshake(h) {
   head.writeUInt8(HANDSHAKE_PROTOCOL)
   const version = Buffer.alloc(2)
   version.writeUInt16BE(Number(h.version) || 0)
-  return Buffer.concat([
-    head,
-    encodeString(h.component),
-    encodeString(h.interfaceName),
-    encodeString(h.service),
-    version,
-    encodeString(h.versionDate),
-    encodeString(h.hash),
-    encodeString(h.buildTime),
-  ])
+  return Buffer.concat([head, encodeString(h.interfaceName), encodeString(h.service), version, encodeString(h.hash)])
 }
 
 // Bozuk/kısa payload'da hata fırlatır
@@ -76,30 +70,62 @@ function decodeHandshake(payload) {
   const protocol = payload.readUInt8(off)
   off += 1
   if (protocol !== HANDSHAKE_PROTOCOL) return { protocol }
-  const component = readString()
   const interfaceName = readString()
   const service = readString()
   const version = payload.readUInt16BE(off)
   off += 2
-  return { protocol, component, interfaceName, service, version, versionDate: readString(), hash: readString(), buildTime: readString() }
+  return { protocol, interfaceName, service, version, hash: readString() }
 }
 
 function describeContract(h) {
   if (!h) return '?'
   const version = h.version ? `v${h.version}` : 'taslak'
-  return `${h.interfaceName || '?'} ${version} (hash ${String(h.hash || '').slice(0, 8)})`
+  const name = h.service ? `${h.interfaceName || '?'}/${h.service}` : (h.interfaceName || '?')
+  return `${name} ${version} (hash ${String(h.hash || '').slice(0, 8)})`
 }
 
 /**
- * Gerçek bileşenin el sıkışmasını bekler, link.contracts ile karşılaştırır ve
- * simüle edilen peer adına yanıtlar. Üretilen kod, el sıkışma doğrulanmadan veri
- * alıp göndermez. contracts verilmemişse (eski plan) adım atlanır; bileşen el
- * sıkışma göndermezse (eski üretilmiş kod / sahte bileşen) yalnızca uyarı verilir.
+ * Bileşenin bir servis için gönderdiği el sıkışmayı link.contracts ile karşılaştırır
+ * ve simüle edilen peer adına aynı servis için yanıtlar. Uyumsuzsa hata fırlatır.
+ */
+function answerHandshake(base, link, linkState, frame, contracts) {
+  let peer
+  try {
+    peer = decodeHandshake(frame.payload)
+  } catch {
+    peer = { protocol: -1 }
+  }
+  const supported = peer.protocol === HANDSHAKE_PROTOCOL
+  const match = supported ? contracts.find((c) => c.hash === peer.hash) : undefined
+  if (supported) {
+    // Uyumsuzlukta aynı arayüzün beklenen sözleşmesiyle yanıtla ki bileşen de farkı loglasın
+    const ours = match ?? contracts.find((c) => c.interfaceName === peer.interfaceName) ?? contracts[0]
+    linkState.socket.write(buildFrame(HANDSHAKE_MSG_ID, encodeHandshake({
+      interfaceName: peer.interfaceName, service: peer.service, version: ours.version, hash: ours.hash,
+    })))
+  }
+  linkState.handshaked = true
+  broadcastEvent('run.link.handshake', { ...base, status: match ? 'ok' : 'mismatch', component: peer, expected: contracts })
+  if (!match) {
+    const reason = !supported
+      ? `desteklenmeyen el sikisma protokolu (${peer.protocol}, beklenen ${HANDSHAKE_PROTOCOL}); kodu yeniden uret`
+      : `bilesen ${describeContract(peer)}, beklenen ${contracts.map(describeContract).join(' / ')}`
+    throw new Error(`${link.peerName || link.linkId} linkinde sozlesme uyumsuz: ${reason}`)
+  }
+}
+
+/**
+ * Gerçek bileşenin el sıkışmalarını bekleyip yanıtlar (servis başına bir frame).
+ * Üretilen kod, el sıkışma doğrulanmadan veri alıp göndermez. contracts verilmemişse
+ * (eski plan) adım atlanır; bileşen el sıkışma göndermezse (eski üretilmiş kod /
+ * sahte bileşen) yalnızca uyarı verilir.
  */
 async function performHandshake(runId, scenarioKey, link, linkState) {
   const contracts = Array.isArray(link.contracts) ? link.contracts.filter((c) => c && c.hash) : []
+  linkState.contracts = contracts
   if (contracts.length === 0) return
   const base = { runId, scenarioKey, linkId: link.linkId, peerName: link.peerName }
+  linkState.handshakeBase = base
 
   let frame
   try {
@@ -108,37 +134,16 @@ async function performHandshake(runId, scenarioKey, link, linkState) {
     broadcastEvent('run.link.handshake', { ...base, status: 'missing', expected: contracts })
     return
   }
-  if (frame.type !== HANDSHAKE_MSG_ID) {
-    linkState.frameReader.pushBack(frame)
-    broadcastEvent('run.link.handshake', { ...base, status: 'missing', expected: contracts })
-    return
+  while (frame.type === HANDSHAKE_MSG_ID) {
+    answerHandshake(base, link, linkState, frame, contracts)
+    try {
+      frame = await linkState.frameReader.nextFrame(HANDSHAKE_SETTLE_MS)
+    } catch {
+      return  // başka el sıkışma yok
+    }
   }
-
-  let peer
-  try {
-    peer = decodeHandshake(frame.payload)
-  } catch {
-    peer = { protocol: -1 }
-  }
-  const match = peer.protocol === HANDSHAKE_PROTOCOL ? contracts.find((c) => c.hash === peer.hash) : undefined
-  const ours = match ?? contracts[0]
-  linkState.socket.write(buildFrame(HANDSHAKE_MSG_ID, encodeHandshake({
-    component: link.peerName || '',
-    interfaceName: ours.interfaceName,
-    service: peer.service || ours.serviceName || '',
-    version: ours.version,
-    versionDate: ours.versionDate,
-    hash: ours.hash,
-    buildTime: `yazit-test-agent ${AGENT_VERSION}`,
-  })))
-
-  broadcastEvent('run.link.handshake', { ...base, status: match ? 'ok' : 'mismatch', component: peer, expected: contracts })
-  if (!match) {
-    const reason = peer.protocol !== HANDSHAKE_PROTOCOL
-      ? `desteklenmeyen el sikisma protokolu (${peer.protocol})`
-      : `bilesen ${describeContract(peer)}, beklenen ${contracts.map(describeContract).join(' / ')}`
-    throw new Error(`${link.peerName || link.linkId} linkinde sozlesme uyumsuz: ${reason}`)
-  }
+  linkState.frameReader.pushBack(frame)
+  if (!linkState.handshaked) broadcastEvent('run.link.handshake', { ...base, status: 'missing', expected: contracts })
 }
 
 function parsePrimitive(typeName, raw) {
@@ -387,12 +392,7 @@ function createFrameReader(socket, linkState) {
     nextFrame(timeoutMs = STEP_TIMEOUT_MS) {
       if (queue.length > 0) return Promise.resolve(queue.shift())
       return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          const idx = waiters.findIndex((w) => w.resolve === resolve)
-          if (idx >= 0) waiters.splice(idx, 1)
-          reject(new Error('Mesaj bekleme zaman asimi'))
-        }, timeoutMs)
-        waiters.push({
+        const waiter = {
           resolve: (frame) => {
             clearTimeout(timeout)
             resolve(frame)
@@ -401,7 +401,14 @@ function createFrameReader(socket, linkState) {
             clearTimeout(timeout)
             reject(err)
           },
-        })
+        }
+        // Zaman aşımında bekleyici kuyruktan çıkarılmalı; yoksa sonraki frame ona gidip kaybolur
+        const timeout = setTimeout(() => {
+          const idx = waiters.indexOf(waiter)
+          if (idx >= 0) waiters.splice(idx, 1)
+          reject(new Error('Mesaj bekleme zaman asimi'))
+        }, timeoutMs)
+        waiters.push(waiter)
       })
     },
   }
@@ -566,7 +573,11 @@ async function executeRun(runId) {
           waitError = err
           break
         }
-        if (frame.type === HANDSHAKE_MSG_ID) continue  // yeniden bağlanan bileşenin el sıkışması
+        if (frame.type === HANDSHAKE_MSG_ID) {
+          // Sonradan bağlanan servis ya da yeniden bağlanan bileşen
+          if (link.contracts?.length) answerHandshake(link.handshakeBase, link, link, frame, link.contracts)
+          continue
+        }
         if (frame.type !== messageId) {
           broadcastEvent('run.message.observed', {
             runId, scenarioKey, stepId, linkId, observedMessageId: frame.type, expectedMessageId: messageId,
