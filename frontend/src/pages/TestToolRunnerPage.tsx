@@ -13,6 +13,7 @@ import {
 } from '../lib/scenarioProjection'
 import { TestAgentClient, type AgentEvent } from '../api/testAgentClient'
 import MessageLog, { type LogEntry } from '../components/testtool/MessageLog'
+import { formatValue, looseEqual, valueAt } from '../lib/valueCompare'
 import Logo from '../components/ui/Logo'
 import Modal from '../components/ui/Modal'
 import {
@@ -74,7 +75,8 @@ type StepDraft = {
 }
 /** `id` = DB'deki senaryo id'si (string). */
 type ScenarioDraft = { id: string; dbId: number; name: string; steps: StepDraft[]; collapsed: boolean }
-type StepRunStatus = { status: 'running' | 'passed' | 'failed'; paramStatus: Record<number, 'passed' | 'failed'> }
+/** `values`: OUT adımında ajanın çözdüğü gelen değerler (param id → değer). */
+type StepRunStatus = { status: 'running' | 'passed' | 'failed'; paramStatus: Record<number, 'passed' | 'failed'>; values?: Record<string, unknown> }
 
 /** Ajan günlüğündeki olay (seq: liste kırpılsa da sabit kalan anahtar). */
 type LoggedEvent = AgentEvent & { seq: number }
@@ -483,7 +485,8 @@ export default function TestToolRunnerPage() {
       }
     }
     if (!scenarioKey || !stepId) return
-    setStepStatus((prev) => ({ ...prev, [scenarioKey]: { ...(prev[scenarioKey] ?? {}), [stepId]: { status, paramStatus } } }))
+    const values = payload.values && typeof payload.values === 'object' ? payload.values as Record<string, unknown> : undefined
+    setStepStatus((prev) => ({ ...prev, [scenarioKey]: { ...(prev[scenarioKey] ?? {}), [stepId]: { status, paramStatus, values } } }))
   }
 
   const pushAgentLog = (event: string, payload?: Record<string, unknown>) => {
@@ -1135,10 +1138,17 @@ export default function TestToolRunnerPage() {
     if (!et) return []
     return et.fields.map((f) => `${et.name}::${f.name}`)
   }
+  /** ENUM alan adı → sayısal değer (gelen değeri karşılaştırmak / adını göstermek için). */
+  const enumValueMap = (typeName: string): Record<string, number> | undefined => {
+    const et = customTypes.find((t) => t.name === typeName && t.kind === 'ENUM')
+    if (!et) return undefined
+    return Object.fromEntries(et.fields.filter((f) => typeof f.int_value === 'number').map((f) => [f.name, Number(f.int_value)]))
+  }
 
-  const renderParamNode = (componentId: number, scenarioId: string, stepId: string, paramId: number, node: ValueNode, path: string[] = [], withHeader = true, readOnly = false): JSX.Element => {
+  const renderParamNode = (componentId: number, scenarioId: string, stepId: string, paramId: number, node: ValueNode, path: string[] = [], withHeader = true, readOnly = false, received?: { root: unknown }): JSX.Element => {
     if (node.kind === 'primitive') {
       const enums = enumOptions(node.typeName)
+      const got = received ? valueAt(received.root, path) : undefined
       return (
         <span className="inline-flex items-center gap-1">
           <span className="text-ink-mute">=</span>
@@ -1159,6 +1169,7 @@ export default function TestToolRunnerPage() {
               className={`${valueCls} w-36`}
             />
           )}
+          {received && renderReceived(node, got)}
         </span>
       )
     }
@@ -1175,7 +1186,7 @@ export default function TestToolRunnerPage() {
                   {f.node.kind === 'primitive' ? (
                     <>
                       <span className={`${typeCls} mr-1`}>{f.typeName}</span>
-                      <span className="font-mono">{f.name}</span> {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly)}
+                      <span className="font-mono">{f.name}</span> {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly, received)}
                     </>
                   ) : (
                     <div className="space-y-1">
@@ -1189,7 +1200,7 @@ export default function TestToolRunnerPage() {
                       </button>
                       {'expanded' in f.node && f.node.expanded && (
                         <div className="pl-4">
-                          {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly)}
+                          {renderParamNode(componentId, scenarioId, stepId, paramId, f.node, [...path, f.name], false, readOnly, received)}
                         </div>
                       )}
                     </div>
@@ -1206,10 +1217,11 @@ export default function TestToolRunnerPage() {
         {withHeader && <button onClick={() => mutateParamNode(componentId, scenarioId, stepId, paramId, path, () => ({ ...node, expanded: !node.expanded }))} className={treeToggle}>
           {node.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>}
+        {received && renderReceivedLength(node.items.length, valueAt(received.root, path))}
         {node.expanded && (
           <div className="pl-4 space-y-1 border-l border-edge ml-1.5">
             {node.items.map((item, idx) => (
-              <div key={idx} className="text-[11px] text-ink"><span className="font-mono text-ink-mute">[{idx}]</span> {renderParamNode(componentId, scenarioId, stepId, paramId, item, [...path, String(idx)], true, readOnly)}</div>
+              <div key={idx} className="text-[11px] text-ink"><span className="font-mono text-ink-mute">[{idx}]</span> {renderParamNode(componentId, scenarioId, stepId, paramId, item, [...path, String(idx)], true, readOnly, received)}</div>
             ))}
             {node.kind === 'list' && !readOnly && (
               <button onClick={() => mutateParamNode(componentId, scenarioId, stepId, paramId, path, () => ({ ...node, items: [...node.items, baseNode(node.typeName, customTypes)] }))} className="flex items-center gap-1 text-[11px] font-medium text-ink-mute hover:text-brand-focus transition-colors">
@@ -1222,7 +1234,34 @@ export default function TestToolRunnerPage() {
     )
   }
 
-  const renderStepParams = (owner: number, scenarioId: string, st: StepDraft, out: boolean, readOnly: boolean, status: StepRunStatus | undefined) => (
+  /** OUT adımı koşturulduysa parametrenin gelen değeri (ajanın çözdüğü); yoksa undefined. */
+  const receivedOf = (out: boolean, status: StepRunStatus | undefined) => (p: StepParam) =>
+    out && status?.values && String(p.id) in status.values ? { root: status.values[String(p.id)] } : undefined
+
+  /** Beklenen değerin yanında gelen değer: aynıysa yeşil, farklıysa kırmızı. */
+  const renderReceived = (node: Extract<ValueNode, { kind: 'primitive' }>, got: unknown) => {
+    if (got === undefined) return <span className="text-[10px] text-rose-600" title="Gelen mesajda bu alan yok">← yok</span>
+    const enumValues = enumValueMap(node.typeName)
+    const ok = looseEqual(node.value, got, enumValues)
+    const name = enumValues && typeof got === 'number' ? Object.entries(enumValues).find(([, v]) => v === got)?.[0] : undefined
+    return (
+      <span
+        className={`inline-flex items-center h-6 px-1.5 rounded text-[11px] font-mono border ${ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}
+        title={ok ? 'Gelen değer beklenenle aynı' : 'Gelen değer beklenenden farklı'}
+      >
+        ← {name ? `${name} (${formatValue(got)})` : formatValue(got)}
+      </span>
+    )
+  }
+
+  const renderReceivedLength = (expectedCount: number, got: unknown) => {
+    if (!Array.isArray(got) || got.length === expectedCount) return null
+    return <p className="text-[10px] text-rose-600">Gelen {got.length} eleman, beklenen {expectedCount}{got.length > expectedCount && ` — fazlası: ${formatValue(got.slice(expectedCount))}`}</p>
+  }
+
+  const renderStepParams = (owner: number, scenarioId: string, st: StepDraft, out: boolean, readOnly: boolean, status: StepRunStatus | undefined) => {
+    const received = receivedOf(out, status)
+    return (
     <div className="ml-[42px] mr-2 mb-1.5 pl-3 border-l border-edge space-y-1 py-0.5">
       {st.params.length === 0 && <p className="text-[11px] text-ink-mute">Parametre yok.</p>}
       {st.params.map((p) => (
@@ -1236,7 +1275,7 @@ export default function TestToolRunnerPage() {
             p.node.kind === 'primitive' ? (
               <>
                 <span className={`${typeCls} mr-1`}>{p.typeName}</span>
-                <span className="font-mono">{p.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly)}
+                <span className="font-mono">{p.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly, received(p))}
               </>
             ) : (
               <div className="space-y-1 inline-block align-top">
@@ -1256,7 +1295,7 @@ export default function TestToolRunnerPage() {
                           {f.node.kind === 'primitive' ? (
                             <>
                               <span className={`${typeCls} mr-1`}>{f.typeName}</span>
-                              <span className="font-mono">{f.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly)}
+                              <span className="font-mono">{f.name}</span> {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly, received(p))}
                             </>
                           ) : (
                             <div className="space-y-1">
@@ -1270,7 +1309,7 @@ export default function TestToolRunnerPage() {
                               </button>
                               {'expanded' in f.node && f.node.expanded && (
                                 <div className="pl-4">
-                                  {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly)}
+                                  {renderParamNode(owner, scenarioId, st.id, p.id, f.node, [f.name], false, readOnly, received(p))}
                                 </div>
                               )}
                             </div>
@@ -1294,7 +1333,7 @@ export default function TestToolRunnerPage() {
               </button>
               {(p.node.kind === 'array' || p.node.kind === 'list' || p.node.kind === 'struct') && p.node.expanded && (
                 <div className="pl-4">
-                  {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly)}
+                  {renderParamNode(owner, scenarioId, st.id, p.id, p.node, [], false, readOnly, received(p))}
                 </div>
               )}
             </div>
@@ -1303,6 +1342,7 @@ export default function TestToolRunnerPage() {
       ))}
     </div>
   )
+  }
 
   /**
    * Senaryo bloğu. `owner` adımların düzenlendiği yer (bileşen id'si ya da SYSTEM_OWNER),

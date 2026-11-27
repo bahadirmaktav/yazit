@@ -5,6 +5,7 @@
  */
 import { useState } from 'react'
 import { ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
+import { formatValue as fmt, looseEqual } from '../../lib/valueCompare'
 
 /** Sayfadaki ValueNode ile yapısal olarak uyumlu (expanded bayrakları yok sayılır). */
 export type LogNode =
@@ -57,29 +58,6 @@ export type LogRun = {
 
 export type LogEntry = LogMessage | LogRun
 
-function nodePlain(node: LogNode): unknown {
-  if (node.kind === 'primitive') return node.value
-  if (node.kind === 'struct') return Object.fromEntries(node.fields.map((f) => [f.name, nodePlain(f.node)]))
-  return node.items.map(nodePlain)
-}
-
-function fmt(v: unknown): string {
-  if (v === undefined) return '—'
-  if (typeof v === 'string') return v === '' ? '""' : v
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(7)))
-  return JSON.stringify(v)
-}
-
-/** Beklenen (senaryo) ile gelen değer eşleşiyor mu — ajanın karşılaştırmasıyla birebir değil, yalnızca vurgu için. */
-function looseEqual(expected: unknown, actual: unknown): boolean {
-  if (typeof actual === 'number') {
-    const e = Number(expected)
-    if (Number.isNaN(e)) return false
-    return Math.abs(e - actual) <= Math.max(1e-6, Math.abs(actual) * 1e-6)
-  }
-  if (typeof actual === 'boolean') return String(expected).toLowerCase() === String(actual) || (expected === '1') === actual
-  return String(expected ?? '') === String(actual ?? '')
-}
 
 const typeCls = 'font-mono text-brand-focus'
 
