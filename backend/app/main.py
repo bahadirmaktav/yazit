@@ -62,7 +62,7 @@ def _normalize_version_contracts() -> None:
 
 _normalize_version_contracts()
 
-app = FastAPI(title="IDL API", version="0.1.0")
+app = FastAPI(title="Yazit API", version="0.1.0")
 
 app.add_middleware(
     CORSMiddleware,

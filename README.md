@@ -2,6 +2,11 @@
   <img src="docs/assets/banner.svg" alt="Yazit: define interfaces, generate code, test behaviour" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/bahadirmaktav/yazit/actions/workflows/ci.yml"><img src="https://github.com/bahadirmaktav/yazit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+</p>
+
 Yazit is a web tool for the messages that travel between the parts of a system. Draw your
 components, describe what each one sends to the other, and Yazit generates the code for every
 component. Then it checks the real component against test scenarios over TCP.
@@ -150,6 +155,7 @@ serves it under `/mcp/`.
 | -------------------------- | ------------------------------- | --------------------------------------------------------- |
 | `IDL_SECRET_KEY`           | an insecure development key     | Signs login tokens. **Always set it on a shared server.** |
 | `YAZIT_ALLOW_REGISTRATION` | `1`                             | `0` hides sign-up; users are then made with `create_user` |
+| `YAZIT_DATABASE_URL`       | `sqlite:///./idl.db`            | Database the backend uses (relative to `backend/`)        |
 | `YAZIT_MCP_DIST`           | `mcp-server/dist`               | Where the backend finds the MCP package it serves         |
 | `TEST_AGENT_HOST` / `_PORT`| `127.0.0.1` / `8787`            | Address the test agent listens on                         |
 
@@ -172,7 +178,8 @@ This is the first release, **v0.1.0**. Things to know:
 - Message IDs are 16-bit and shared by all projects on a server.
 - In IN steps and inside structs, the Test Tool sends enum values as numbers only; write `2`,
   not `RobotMode::Autonomous`.
-- There are no automated tests yet.
+- Automated tests cover the API, versioning and code generation; CI also compiles the generated
+  code on Linux and Windows. The web UI has no tests beyond the type check.
 
 Found a bug or have an idea? Please open an issue.
 
@@ -191,10 +198,19 @@ Found a bug or have an idea? Please open an issue.
 ## Contributing
 
 ```sh
+cd backend && pip install -r requirements-dev.txt && python -m pytest   # API, versioning, codegen
 cd frontend && npm run build        # type-checks and builds the web UI
 cmake -B build comm-lib && cmake --build build
 ```
 
+CI runs all of these on every push and pull request, and also compiles the code generated for
+the sample project against `comm-lib` on Linux and Windows. See [CHANGELOG.md](CHANGELOG.md)
+for what changed in each release.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) in English.
 [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md) describe the architecture and the rules the
 code follows.
+
+## License
+
+[MIT](LICENSE)
