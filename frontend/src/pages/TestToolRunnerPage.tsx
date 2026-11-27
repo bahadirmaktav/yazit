@@ -680,9 +680,9 @@ export default function TestToolRunnerPage() {
       const status = p.status === 'completed' || p.status === 'stopped' ? p.status : 'failed'
       logEntries.push({ kind: 'run', key, ts: evt.ts, runId, phase: 'finished', title: plan?.title ?? runId, status, reason: str(p.reason) || undefined })
     } else if (evt.event === 'run.link.handshake') {
-      type Contract = { interfaceName?: string; version?: number; hash?: string }
+      type Contract = { interfaceName?: string; service?: string; version?: number; hash?: string }
       const describe = (c: Contract | undefined) =>
-        c ? `${c.interfaceName ?? '?'} ${c.version ? `v${c.version}` : 'taslak'} (${String(c.hash ?? '').slice(0, 8)})` : '?'
+        c ? `${c.interfaceName ?? '?'}${c.service ? `/${c.service}` : ''} ${c.version ? `v${c.version}` : 'taslak'} (${String(c.hash ?? '').slice(0, 8)})` : '?'
       const expected = Array.isArray(p.expected) ? (p.expected as Contract[]).map(describe).join(' / ') : '?'
       const status = p.status === 'ok' || p.status === 'mismatch' ? p.status : 'missing'
       logEntries.push({
