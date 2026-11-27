@@ -149,12 +149,18 @@ export default function ProjectEditor() {
 
   // ── React Flow graph ───────────────────────────────────────────────────────
   useEffect(() => {
-    const newNodes: Node[] = components.map((c, i) => ({
-      id: String(c.id),
-      type: 'component',
-      position: layoutPosition(i, components.length),
-      data: { label: c.name, warnings: componentReleaseWarnings(c.id, interfaces, selectedRelease) },
-    }))
+    // Mevcut düğümler (kullanıcının sürüklediği pozisyon + ölçülen boyutlar) korunur;
+    // yalnızca yeni bileşenler varsayılan yerleşimle eklenir.
+    setNodes((prev) => {
+      const byId = new Map(prev.map((n) => [n.id, n]))
+      return components.map((c, i): Node => {
+        const data = { label: c.name, warnings: componentReleaseWarnings(c.id, interfaces, selectedRelease) }
+        const existing = byId.get(String(c.id))
+        return existing
+          ? { ...existing, data }
+          : { id: String(c.id), type: 'component', position: layoutPosition(i, components.length), data }
+      })
+    })
 
     const newEdges: Edge[] = interfaces.map((iface) => ({
       id: String(iface.id),
@@ -173,7 +179,6 @@ export default function ProjectEditor() {
       },
     }))
 
-    setNodes(newNodes)
     setEdges(newEdges)
   }, [components, interfaces, selectedInterface, selectedRelease, setNodes, setEdges])
 
