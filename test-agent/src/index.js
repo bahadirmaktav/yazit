@@ -436,18 +436,28 @@ async function executeRun(runId) {
         const payload = Buffer.concat(params.map((p) => encodeNode(p.wireType || p.typeName, p.node, p.value, typeAliases)))
         link.socket.write(buildFrame(messageId, payload))
         for (const p of params) paramStatus[String(p?.id ?? 0)] = 'passed'
-        broadcastEvent('run.message.injected', { runId, scenarioKey, stepId, linkId, messageId, messageName: step?.messageName || 'message' })
+        broadcastEvent('run.message.injected', { runId, scenarioKey, stepId, linkId, messageId, messageName: step?.messageName || 'message', size: payload.length })
         broadcastEvent('run.step.result', { runId, scenarioKey, stepId, direction, messageName: step?.messageName || 'message', status: 'passed', paramStatus })
         continue
       }
 
       let matchedFrame = null
+      let waitError = null
       const deadline = Date.now() + STEP_TIMEOUT_MS
       while (!matchedFrame && Date.now() < deadline) {
         const left = Math.max(100, deadline - Date.now())
-        const frame = await link.frameReader.nextFrame(left)
+        let frame
+        try {
+          frame = await link.frameReader.nextFrame(left)
+        } catch (err) {
+          waitError = err
+          break
+        }
         if (frame.type !== messageId) {
-          broadcastEvent('run.message.observed', { runId, scenarioKey, stepId, linkId, observedMessageId: frame.type, expectedMessageId: messageId })
+          broadcastEvent('run.message.observed', {
+            runId, scenarioKey, stepId, linkId, observedMessageId: frame.type, expectedMessageId: messageId,
+            size: frame.payload.length, payloadHex: frame.payload.subarray(0, 256).toString('hex'),
+          })
           continue
         }
         matchedFrame = frame
@@ -455,17 +465,21 @@ async function executeRun(runId) {
 
       if (!matchedFrame) {
         for (const p of params) paramStatus[String(p?.id ?? 0)] = 'failed'
-        broadcastEvent('run.step.result', { runId, scenarioKey, stepId, direction, messageName: step?.messageName || 'message', status: 'failed', paramStatus })
+        const reason = waitError instanceof Error ? waitError.message : 'Mesaj bekleme zaman asimi'
+        broadcastEvent('run.step.result', { runId, scenarioKey, stepId, linkId, direction, messageName: step?.messageName || 'message', status: 'failed', paramStatus, reason })
         throw new Error(`Beklenen mesaj alinmadi: ${messageId}`)
       }
 
       let off = 0
       let failed = false
       const compareDetails = []
+      // Decoded values of every parameter (not only mismatches) so the UI message log can show them
+      const values = {}
       for (const p of params) {
         const wireType = p.wireType || p.typeName
         const decoded = decodeNode(wireType, p.node, matchedFrame.payload, off, typeAliases)
         off = decoded.next
+        values[String(p?.id ?? 0)] = decoded.value
         const expected = coerceExpected(wireType, p.node, p.value, p.enumValues, typeAliases)
         const ok = deepEquals(decoded.value, expected)
         paramStatus[String(p?.id ?? 0)] = ok ? 'passed' : 'failed'
@@ -492,6 +506,8 @@ async function executeRun(runId) {
         status: failed ? 'failed' : 'passed',
         paramStatus,
         compareDetails,
+        values,
+        size: matchedFrame.payload.length,
       })
       if (failed) throw new Error(`Parametre dogrulamasi basarisiz: ${stepId}`)
     }
