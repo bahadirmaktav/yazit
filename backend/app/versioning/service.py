@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -38,7 +38,18 @@ def interface_out(iface: Interface, custom_types: List[CustomType]) -> Dict[str,
         "latest_version": latest.number if latest else None,
         "has_draft_changes": latest is None or latest.contract_hash != current,
         "latest_version_date": iso_utc(latest.created_at) if latest else None,
+        "contract_hash": current,
     }
+
+
+def live_contract_info(iface: Interface, custom_types: List[CustomType]) -> Tuple[int, str]:
+    """(versiyon, hash) — kod üretimi ve sözleşme kontrolü için güncel hal.
+
+    Güncel hal son versiyonla aynıysa onun numarası, değilse 0 (kaydedilmemiş taslak).
+    """
+    current = contract_hash(build_contract(iface, custom_types))
+    latest = latest_version(iface)
+    return (latest.number if latest and latest.contract_hash == current else 0), current
 
 
 def draft_info(iface: Interface, db: Session) -> Dict[str, Any]:

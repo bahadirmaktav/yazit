@@ -22,6 +22,7 @@ from app.models.models import (
     Component, CustomType, CustomTypeKind, Interface,
     Message, MessageDirection, Parameter, Project, Service, TypeField,
 )
+from app.versioning.service import live_contract_info
 
 # ---------------------------------------------------------------------------
 # BITFIELD hesaplama yardımcıları
@@ -403,10 +404,13 @@ _SERVICE_HPP = """\
 
 #include "I{{ class_name }}Sender.hpp"
 #include "I{{ class_name }}Receiver.hpp"
+#include "Contract.hpp"
 #include <yazit/IChannel.hpp>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -421,11 +425,38 @@ public:
     void send{{ msg.name }}({{ msg.params | join(", ") }}) override;
     {% endfor %}
 
+    // --- Interface contract check (see Contract.hpp) ---
+
+    // Contract of the interface this code was generated from.
+    static const ContractInfo kContract;
+
+    using ContractHandler = std::function<void(ContractStatus status, const ContractInfo& peer)>;
+
+    // Strict (default): data messages are neither sent nor delivered until the peer's
+    // contract matches. Permissive: only report a mismatch. Set before channel->open().
+    void setContractPolicy(ContractPolicy policy);
+
+    // Called from the receive thread with the result of each check. Without a handler a
+    // mismatch is written to std::cerr. Set before channel->open().
+    void setContractHandler(ContractHandler handler);
+
+    // Call every time the channel connects: resets the status and sends our contract.
+    // The peer answers with its own, so it is enough for one side to call it.
+    void announceContract();
+
+    ContractStatus contractStatus() const { return contractStatus_.load(); }
+
 private:
     void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
+    void handleContractHello_(const std::vector<uint8_t>& data);
+    bool canExchange_() const;
 
     std::shared_ptr<yazit::IChannel> channel_;
     I{{ class_name }}Receiver& receiver_;
+
+    ContractPolicy contractPolicy_ = ContractPolicy::Strict;
+    ContractHandler contractHandler_;
+    std::atomic<ContractStatus> contractStatus_{ContractStatus::Unknown};
 
     // Message type identifiers used in the framing header
     {% for msg in all_messages %}
@@ -545,6 +576,85 @@ inline std::string read_string(const std::vector<uint8_t>& data, size_t& off)
 """
 
 # ---------------------------------------------------------------------------
+# Template: Contract.hpp
+# ---------------------------------------------------------------------------
+
+_CONTRACT_HPP = """\
+#pragma once
+
+#include "Serializer.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Interface contract check.
+//
+// Each service class embeds the contract of the interface it was generated from
+// (kContract). Peers exchange it as an ordinary message (ID 0xFF00) through
+// IChannel::send and the message handler, so any transport that carries
+// (msg_type, payload) supports it without extra code.
+//
+// Payload: [u8 format = 1][u8 flags, bit0 = reply][string interface][u32 version][32-byte sha256]
+// Only the hash decides a match. Version 0 means the code was generated from
+// unsaved interface changes. A hello without the reply flag is answered once.
+
+constexpr uint16_t kContractHelloId     = 0xFF00;
+constexpr uint8_t  kContractHelloFormat = 1;
+
+enum class ContractPolicy { Strict, Permissive };
+enum class ContractStatus { Unknown, Matched, Mismatched };
+
+struct ContractInfo {
+    std::string name;                 // interface name
+    uint32_t version = 0;             // 0 = unsaved changes
+    std::array<uint8_t, 32> hash{};   // sha256 of the interface contract
+};
+
+inline std::vector<uint8_t> encode_contract_hello(const ContractInfo& info, bool reply)
+{
+    std::vector<uint8_t> v;
+    write_be(v, kContractHelloFormat);
+    write_be(v, static_cast<uint8_t>(reply ? 0x01 : 0x00));
+    write_string(v, info.name);
+    write_be(v, info.version);
+    v.insert(v.end(), info.hash.begin(), info.hash.end());
+    return v;
+}
+
+// Throws DecodeError on a short payload or an unknown format.
+inline ContractInfo decode_contract_hello(const std::vector<uint8_t>& data, bool& reply)
+{
+    size_t off = 0;
+    if (read_be<uint8_t>(data, off) != kContractHelloFormat)
+        throw DecodeError("unknown contract hello format");
+    reply = (read_be<uint8_t>(data, off) & 0x01) != 0;
+    ContractInfo info;
+    info.name = read_string(data, off);
+    info.version = read_be<uint32_t>(data, off);
+    ensure_available(data, off, info.hash.size());
+    std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(off), info.hash.size(), info.hash.begin());
+    return info;
+}
+
+// "Name v3 (1a2b3c4d5e6f)" - for logs.
+inline std::string describe_contract(const ContractInfo& info)
+{
+    static const char* digits = "0123456789abcdef";
+    std::string hex;
+    for (size_t i = 0; i < 6; ++i) {
+        hex += digits[info.hash[i] >> 4];
+        hex += digits[info.hash[i] & 0x0F];
+    }
+    std::string version = info.version ? "v" + std::to_string(info.version) : "unsaved";
+    return info.name + " " + version + " (" + hex + ")";
+}
+"""
+
+# ---------------------------------------------------------------------------
 # Template: {Server}_{Client}_{Service}.cpp
 # ---------------------------------------------------------------------------
 
@@ -552,7 +662,19 @@ _SERVICE_CPP = """\
 #include "{{ class_name }}.hpp"
 #include "Serializer.hpp"
 
+#include <iostream>
 #include <stdexcept>
+
+// Interface {{ contract.name }}, {{ ("version " ~ contract.version) if contract.version else "unsaved changes (version 0)" }}
+const ContractInfo {{ class_name }}::kContract = {
+    "{{ contract.name | cpp_string }}",
+    {{ contract.version }}u,
+    {{ '{{' }}
+        {% for row in contract.hash_rows %}
+        {{ row }}{{ "," if not loop.last }}
+        {% endfor %}
+    {{ '}}' }},
+};
 
 // ---------------------------------------------------------------------------
 
@@ -573,6 +695,8 @@ _SERVICE_CPP = """\
 {% for msg in outgoing_messages %}
 void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 {
+    if (!canExchange_())
+        return;  // Strict policy: peer contract not verified yet
     std::vector<uint8_t> payload;
     {% for p in msg.raw_params %}
     {{ p | serialize_expr }}
@@ -581,11 +705,67 @@ void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 }
 
 {% endfor %}
+// --- Interface contract check ---
+
+void {{ class_name }}::setContractPolicy(ContractPolicy policy)
+{
+    contractPolicy_ = policy;
+}
+
+void {{ class_name }}::setContractHandler(ContractHandler handler)
+{
+    contractHandler_ = std::move(handler);
+}
+
+void {{ class_name }}::announceContract()
+{
+    contractStatus_ = ContractStatus::Unknown;
+    channel_->send(kContractHelloId, encode_contract_hello(kContract, false));
+}
+
+bool {{ class_name }}::canExchange_() const
+{
+    return contractPolicy_ == ContractPolicy::Permissive
+        || contractStatus_.load() == ContractStatus::Matched;
+}
+
+void {{ class_name }}::handleContractHello_(const std::vector<uint8_t>& data)
+{
+    ContractInfo peer;
+    bool reply = false;
+    try {
+        peer = decode_contract_hello(data, reply);
+    } catch (const DecodeError&) {
+        return;  // malformed hello: ignore
+    }
+    if (!reply)
+        channel_->send(kContractHelloId, encode_contract_hello(kContract, true));
+
+    const ContractStatus status = (peer.hash == kContract.hash)
+        ? ContractStatus::Matched : ContractStatus::Mismatched;
+    contractStatus_ = status;
+
+    if (contractHandler_) {
+        contractHandler_(status, peer);
+    } else if (status == ContractStatus::Mismatched) {
+        std::cerr << "[{{ class_name }}] contract mismatch: local " << describe_contract(kContract)
+                  << ", peer " << describe_contract(peer)
+                  << (contractPolicy_ == ContractPolicy::Strict ? " - messages blocked" : "") << "\\n";
+    }
+}
+
 // --- Incoming message dispatch ---
 
 void {{ class_name }}::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
+    if (msg_type == kContractHelloId) {
+        handleContractHello_(data);
+        return;
+    }
     {% if incoming_messages %}
+    if (!canExchange_())
+        return;  // Strict policy: peer contract not verified yet
+
     {% if not (incoming_messages | selectattr('raw_params') | list) %}
     (void)data;  // no incoming message on this service has parameters
     {% endif %}
@@ -717,9 +897,30 @@ int main()
     {% for svc in services %}
     My{{ svc.class_name }}Receiver receiver_{{ loop.index }};
     {{ svc.class_name }} svc_{{ loop.index }}(channel, receiver_{{ loop.index }});
+    {% endfor %}
+
+    // Interface contract check (Contract.hpp): announce on every connect. Until the
+    // peer's contract matches, the default Strict policy blocks data messages.
+    // channel->setStateHandler([&](yazit::ChannelState s) {
+    //     if (s == yazit::ChannelState::Connected) {
+    {% for svc in services %}
+    //         svc_{{ loop.index }}.announceContract();
+    {% endfor %}
+    //     }
+    // });
+    {% if services %}
+    // svc_1.setContractHandler([](ContractStatus status, const ContractInfo& peer) {
+    //     if (status == ContractStatus::Mismatched)
+    //         std::cerr << "peer uses " << describe_contract(peer) << "\\n";
+    // });
+    // svc_1.setContractPolicy(ContractPolicy::Permissive);  // only warn, keep exchanging
+    {% endif %}
+
     // channel->open();
+    {% for svc in services %}
+    {% set svc_index = loop.index %}
     {% for msg in svc.outgoing_messages %}
-    // svc_{{ loop.index }}.send{{ msg.name }}(/* args */);
+    // svc_{{ svc_index }}.send{{ msg.name }}(/* args */);
     {% endfor %}
     {% endfor %}
 
@@ -741,10 +942,32 @@ class MsgInfo:
 
 
 @dataclass
+class ContractCtx:
+    name: str
+    version: int
+    hash_rows: List[str]    # sha256 baytları, C++ initializer satırları (8'er)
+
+
+def _contract_ctx(iface: Interface, custom_types: List[CustomType]) -> ContractCtx:
+    version, digest = live_contract_info(iface, custom_types)
+    raw = bytes.fromhex(digest)
+    rows = [", ".join(f"0x{b:02x}" for b in raw[i:i + 8]) for i in range(0, len(raw), 8)]
+    return ContractCtx(name=iface.name, version=version, hash_rows=rows)
+
+
+def _cpp_string(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+_env.filters["cpp_string"] = _cpp_string
+
+
+@dataclass
 class SvcInfo:
     class_name: str
     outgoing_messages: List[MsgInfo]
     incoming_messages: List[MsgInfo]
+    contract: ContractCtx
 
     @property
     def all_messages(self) -> List[MsgInfo]:
@@ -767,6 +990,7 @@ def _build_file_dict(
         comp_a = iface.component_a
         comp_b = iface.component_b
         this_is_a = (component.id == comp_a.id)
+        contract = _contract_ctx(iface, custom_types)
 
         for svc in iface.services:
             local_comp  = comp_a if this_is_a else comp_b
@@ -795,6 +1019,7 @@ def _build_file_dict(
                 class_name=class_name,
                 outgoing_messages=outgoing,
                 incoming_messages=incoming,
+                contract=contract,
             ))
 
     # Insertion order (id ascending) guarantees dependency-safe declaration order.
@@ -835,6 +1060,7 @@ def _build_file_dict(
             bitfield_infos_map[ct.id] = infos
 
     files[f"{prefix}/Serializer.hpp"] = _SERIALIZER_HPP
+    files[f"{prefix}/Contract.hpp"] = _CONTRACT_HPP
 
     if has_custom_types:
         files[f"{prefix}/Types.hpp"] = _env.from_string(_TYPES_HPP).render(
@@ -851,6 +1077,7 @@ def _build_file_dict(
             outgoing_messages=svc.outgoing_messages,
             incoming_messages=svc.incoming_messages,
             all_messages=svc.all_messages,
+            contract=svc.contract,
         )
         files[f"{prefix}/I{svc.class_name}Sender.hpp"]  = _env.from_string(_SENDER_HPP).render(**ctx)
         files[f"{prefix}/I{svc.class_name}Receiver.hpp"] = _env.from_string(_HANDLER_HPP).render(**ctx)
