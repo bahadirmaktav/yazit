@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Boxes, ChevronDown, LogOut, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ArrowRight, Bot, Boxes, ChevronDown, LogOut, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { apiErrorMessage, authApi, membersApi, projectsApi } from '../api/client'
 import { useAuthStore } from '../store/authStore'
 import type { Project, ProjectMember, ProjectRole } from '../api/types'
@@ -258,6 +258,16 @@ export default function Projects() {
           {/* Üst çubuk */}
           <header className="h-16 flex items-center justify-between">
             <Logo size="md" />
+            <div className="flex items-center gap-2">
+            <Link
+              to="/assistant"
+              title="Claude Code, OpenCode, Cursor … için MCP kurulumu"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-sm text-white/90
+                         bg-white/10 hover:bg-white/15 border border-white/15 transition-colors"
+            >
+              <Bot size={15} className="text-mint" />
+              <span className="hidden sm:inline">Asistana bağla</span>
+            </Link>
             <div className="relative">
               <button
                 onClick={(e) => { e.stopPropagation(); setUserMenu((v) => !v); setMenuFor(null) }}
@@ -281,11 +291,15 @@ export default function Projects() {
                     Oturum açık: <span className="font-medium text-ink">{username}</span>
                   </div>
                   <div className="h-px bg-edge my-1" />
+                  <Link to="/assistant" className={`${menuItem} text-ink-soft hover:text-ink hover:bg-canvas`}>
+                    <Bot size={14} /> Asistan bağlantısı
+                  </Link>
                   <button onClick={handleLogout} className={`${menuItem} text-ink-soft hover:text-ink hover:bg-canvas`}>
                     <LogOut size={14} /> Çıkış yap
                   </button>
                 </div>
               )}
+            </div>
             </div>
           </header>
 

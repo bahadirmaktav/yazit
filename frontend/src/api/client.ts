@@ -1,6 +1,6 @@
 import axios from 'axios'
 import type {
-  Component, CustomType, GeneratedFile, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
+  ApiToken, ApiTokenCreated, McpInfo, Component, CustomType, GeneratedFile, Interface, DiscardPreview, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
   Parameter, Project, ProjectMember, ProjectRelease, ProjectRole, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User, UserSummary,
 } from './types'
 
@@ -30,6 +30,17 @@ export const authApi = {
   login: (username: string, password: string) =>
     api.post<{ access_token: string }>('/auth/login', { username, password }),
   me: () => api.get<User>('/auth/me'),
+}
+
+/** Kişisel erişim token'ları (MCP sunucusu için) — yalnızca oturum JWT'siyle yönetilir. */
+export const tokensApi = {
+  list: () => api.get<ApiToken[]>('/auth/tokens/'),
+  create: (name: string, read_only: boolean) => api.post<ApiTokenCreated>('/auth/tokens/', { name, read_only }),
+  revoke: (id: number) => api.delete(`/auth/tokens/${id}`),
+}
+
+export const mcpApi = {
+  info: () => api.get<McpInfo>('/mcp/info'),
 }
 
 // ---------------------------------------------------------------------------

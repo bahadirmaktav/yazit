@@ -4,6 +4,7 @@ import Login from './pages/Login'
 import Projects from './pages/Projects'
 import ProjectEditor from './pages/ProjectEditor'
 import TestToolRunnerPage from './pages/TestToolRunnerPage'
+import AssistantConnect from './pages/AssistantConnect'
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const token = useAuthStore((s) => s.token)
@@ -26,6 +27,10 @@ export default function App() {
         <Route
           path="/projects/:projectId/test-tool"
           element={<RequireAuth><TestToolRunnerPage /></RequireAuth>}
+        />
+        <Route
+          path="/assistant"
+          element={<RequireAuth><AssistantConnect /></RequireAuth>}
         />
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Routes>

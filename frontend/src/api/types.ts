@@ -1,3 +1,23 @@
+export interface ApiToken {
+  id: number
+  name: string
+  /** Listede tanımak için ilk karakterler (yzt_xxxxxx) */
+  prefix: string
+  read_only: boolean
+  created_at: string
+  last_used_at: string | null
+}
+
+/** Düz `token` yalnızca oluşturma cevabında döner. */
+export interface ApiTokenCreated extends ApiToken {
+  token: string
+}
+
+export interface McpInfo {
+  available: boolean
+  version: string | null
+}
+
 export interface User {
   id: number
   username: string

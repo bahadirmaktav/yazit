@@ -25,7 +25,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. **`frontend/`** — React + TypeScript SPA (Vite) with a React Flow canvas for visual interface definition, plus the Test Tool runner page
 4. **`test-agent/`** — Node.js yerel WebSocket servisi (`ws://127.0.0.1:8787`); test senaryolarını TCP üzerinden koşturur, backend'den bağımsızdır
 5. **`example/`** — üretilmiş kodu `yazit-comm` ile linkleyen örnek C++ uygulaması (`controller_app`) + örnek test senaryosu
-6. **`demo/autonomous-robot/`** — API üzerinden örnek proje kuran `seed.py` (senaryo dosyasını DB'deki gerçek mesaj ID'leriyle üretir) + Test Tool için sahte Robot (`mock_robot.py`); ayrıntılar klasördeki README'de
+6. **`mcp-server/`** — TypeScript MCP sunucusu (stdio): asistanlar (Claude Code, OpenCode, Cursor …) REST API'yi kişisel erişim token'ıyla kullanır; tek dosyaya derlenir, backend `/mcp/` altından sunar
+7. **`demo/autonomous-robot/`** — API üzerinden örnek proje kuran `seed.py` (senaryo dosyasını DB'deki gerçek mesaj ID'leriyle üretir) + Test Tool için sahte Robot (`mock_robot.py`); ayrıntılar klasördeki README'de
 
 ## Commands
 
@@ -54,6 +55,14 @@ cd test-agent
 npm install
 npm start        # ws://127.0.0.1:8787  (TEST_AGENT_HOST / TEST_AGENT_PORT ile değiştirilebilir)
 ```
+
+### MCP sunucusu
+```bash
+cd mcp-server
+npm install
+npm run build    # tsc + esbuild → dist/yazit-mcp.js + yazit-mcp.tgz + yazit-mcp.zip (backend bunları /mcp/ altından sunar)
+```
+Ortam: `YAZIT_URL` (API kökü, ör. `http://localhost:5173/api`), `YAZIT_TOKEN` (`yzt_...`). Kurulum metinleri UI'da `/assistant` sayfasında üretilir (`frontend/src/lib/mcpConfig.ts`).
 
 ### comm-lib (CMake)
 ```bash
@@ -117,12 +126,14 @@ PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesa
                                                  DELETE: yalnızca bağlantıyı kaldırır, senaryo kalır
 PUT .../scenario-entries/order                 ← {"ids": [...]} kart sırası
 /projects/{id}/interfaces/{id}/versions/       ← GET liste, POST {number?, note?} taslağı dondur (409 değişiklik yok, 422 hata / küçük numara)
+GET .../versions/live                          ← güncel sözleşme (snapshot biçiminde; MCP kullanır)
 GET .../versions/draft                         ← {has_changes, suggested_number, changes, issues, affected_interfaces}
 GET .../versions/discard                       ← geri alma önizlemesi {version, changes, restored_types, affected_interfaces} (409 versiyon yok)
 POST .../versions/discard                      ← taslağı at, güncel hali son versiyona döndür (409 değişiklik yok)
 GET .../versions/compare?from_id=&to_id=       ← fark listesi (from yoksa boş sözleşme, to yoksa güncel hal)
 GET .../versions/{id}                          ← snapshot (contract dahil)
 /projects/{id}/releases/{id}                   ← proje sürümleri; POST her arayüzün en güncel versiyonuyla başlar
+GET /mcp/info, /mcp/yazit-mcp.tgz|zip           ← MCP paketi (kimlik doğrulamasız; dizin YAZIT_MCP_DIST, varsayılan mcp-server/dist)
 PUT .../releases/{id}/entries                  ← {"entries": [{interface_id, interface_version_id | null}]} (null → sürümden çıkar)
 ```
 Güncellemeler `PATCH` ile yapılır. `POST /projects/` opsiyonel `members: [{user_id, role}]` alır; `ProjectOut.my_role` isteği yapanın rolüdür.
@@ -160,13 +171,14 @@ bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitin
 **Kişisel erişim token'ları** (`app/auth/api_tokens.py`, `ApiToken` modeli; MCP sunucusu ve betikler için): biçim `yzt_<rastgele>`, DB'de yalnızca sha256'sı durur. `get_current_user` Bearer değeri `yzt_` ile başlıyorsa token tablosuna, değilse JWT'ye bakar; hangi yolla girildiği `request.state.api_token`'da durur. `read_only` token GET/HEAD/OPTIONS dışında 403 alır. Token yönetimi `get_session_user` ile yalnızca oturum JWT'sine açıktır (sızan token yeni token üretemez). `last_used_at` dakikada en fazla bir kez yazılır. Token'lar proje rollerini aşmaz; sahibinin yetkileriyle çalışır.
 
 ### Frontend Structure
-- `src/App.tsx` — route'lar: `/login`, `/projects`, `/projects/:projectId`, `/projects/:projectId/test-tool`
+- `src/App.tsx` — route'lar: `/login`, `/projects`, `/projects/:projectId`, `/projects/:projectId/test-tool`, `/assistant`
 - `src/api/client.ts` — tüm axios çağrıları (base URL `/api`); 401 → token temizlenir, `/login`'e yönlendirilir
 - `src/api/types.ts` — backend schema'larını yansıtan TypeScript interface'leri
 - `src/api/testAgentClient.ts` — test-agent WebSocket istemcisi (`{id, method, params}` komutları, `{event, ts, payload}` event'leri)
 - `src/store/authStore.ts` — Zustand auth store
 - `src/pages/Projects.tsx`, `src/pages/Login.tsx`
 - `src/pages/ProjectEditor.tsx` — ana editör: sol panel (interface tanımı + tipler), sağ panel (React Flow canvas + alt liste), kod önizleme ve Test Tool sekmeleri
+- `src/pages/AssistantConnect.tsx` — "Asistana bağla": token oluştur/iptal, istemci sekmeleri (Claude Code / OpenCode / Claude Desktop / Cursor) için hazır komut/config (`lib/mcpConfig.ts`), npx (varsayılan) ya da ZIP ile elle kurulum. Projeler üst bandından ve profil menüsünden açılır
 - `src/pages/TestToolRunnerPage.tsx` — test aracı: aktif bileşen seçimi, bağlantı ayarları, senaryo/adım editörü, run kontrolü, event log
 - `src/components/canvas/` — React Flow custom node (`ComponentNode`), edge (`InterfaceEdge`), `CustomMiniMap`
 - `src/components/panels/` — `RightPanel` (servis/mesaj/parametre ağacı + sağda ekleme/düzenleme inspector'ı, `@dnd-kit` ile mesaj sıralama), `TypesPanel` (struct/enum/bitfield), `CodePreviewPanel`, `TestToolPanel` (runner sayfasına giriş)
@@ -265,6 +277,14 @@ State machine: `Idle → Connecting → Connected → Disconnected`
 Agent komutları: `agent.hello`, `agent.health`, `link.check`, `run.start`, `run.stop`. Event'ler: `run.plan.accepted`, `run.link.connected`, `run.link.handshake`, `run.started`, `run.message.injected`, `run.message.observed`, `run.step.result`, `run.finished`. OUT adımı zaman aşımına uğrarsa da `run.step.result` (`status: failed`, `reason`) gönderilir.
 
 **Handshake (ajan).** UI run başında arayüzleri tazeler ve her linke aktif bileşen ile o peer arasındaki arayüzlerden `handshakes: [{interfaceId, interfaceName, localId (simüle peer), remoteId (gerçek bileşen), version, hash (16 hex)}]` ekler. Link açılınca ajan her biri için simüle peer adına handshake gönderir; bileşenden gelen `0xFF00` frame'leri adım kuyruğuna girmeden üretilen kodla aynı sırayla kontrol edilir ve `run.link.handshake` (`ok` | `wrong_interface` | `wrong_component` | `version_mismatch` | `contract_mismatch` | `no_response`, `expected`, `peer`) yayınlanır. Adımlardan önce 2 sn beklenir; `ok` dışındaki sonuç run'ı düşürür, handshake gelmemesi yalnızca uyarıdır. Günlükte "Handshake" satırı olarak görünür.
+
+### MCP sunucusu (`mcp-server/`)
+
+- İstemci oturum açılınca sunucuyu stdio ile ayrı process olarak başlatır; sürekli çalışan servis değildir. stdout protokole ayrılmıştır, günlük yalnızca stderr'e.
+- Yalnızca REST API'yi sarar (`src/api.ts`); yetkiler token sahibinin proje rolleridir. Araçlar: okuma (`list_projects`, `get_project_overview`, `get_interface`, `get_types`, `preview_component_code`, `list_scenarios`, `validate_interface`), taslak tasarım (`create_component`, `create_interface`, `add_service`, `add_message`, `update_message`, `add_parameter`, `update_parameter`, `create_type`, `add_type_field`) ve `create_scenario`. Silme ve versiyon kaydı bilinçli olarak yok.
+- Tasarım araçları her değişiklikten sonra taslak durumunu (`issues`) döner. Mesaj yönü `sender_component_id` ile verilir.
+- `create_scenario` (`src/scenario.ts`) Test Tool'un saklama biçimini (`TestToolRunnerPage.tsx` → `stepToJson`) üretir, bileşen senaryosunda IN/OUT'u mesajın göndereninden türetir ve enum adlarını sayıya çevirir — saklama biçimi değişirse ikisini birlikte güncelle.
+- Senaryo koşturma henüz MCP'de yok (planı frontend kuruyor; ajandaki koşturucunun modüle ayrılması gerekir).
 
 ## Conventions
 
