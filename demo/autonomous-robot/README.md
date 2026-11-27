@@ -46,6 +46,20 @@ py demo/autonomous-robot/seed_scenarios.py          # --reset replaces the proje
 
 It adds the five Robot scenarios below as Robot component scenarios (on the Robot card) and three system scenarios to the scenario library. Message IDs are read from the project, so it works with any database.
 
+Optionally add sample users and a version history:
+
+```bash
+py demo/autonomous-robot/seed_history.py            # --url / --user / --password to override
+```
+
+- Users `ayse`, `mehmet` (EDITOR), `elif` (OWNER), `zeynep`, `can` (VIEWER) join the project. `burak`, `deniz`, `selin`, `emre` and `okan` are registered but not members, so you can try adding them. Every user has the `--password` password (default `demo123`).
+- Interface versions are saved as `ayse` / `mehmet`: Control v1, v2, v3, v5 (v4 skipped on purpose), Vision v1–v4, VideoStream v1–v3. VideoStream v3 comes only from a shared type change (`CameraResolution` gets `UHD`).
+- Releases: `1.1.0` (all v2), `1.2.0-rc` (mixed versions, no VideoStream) and `2.0.0` (latest versions).
+- Control is left with unsaved draft changes, so you can try the draft diff and **Geri al**.
+- A second project, *Warehouse Conveyor*, is owned by `ayse`. `demo` is a VIEWER there, so you can see the read-only editor.
+
+Changes only touch new messages and types, or properties that keep the wire format (message order, new enum values, default values). The Robot scenarios and `mock_robot.py` keep working. If the history already exists, the script skips the interface changes.
+
 ## Running the Test Tool scenarios
 
 The scenarios test **Robot** as the real component; the agent plays GroundStation and Camera. `mock_robot.py` stands in for a real Robot build:
