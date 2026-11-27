@@ -56,20 +56,24 @@ export type LogRun = {
   reason?: string
 }
 
-/** Ajanın bir linkteki arayüz sözleşmesi kontrolü (run.link.contract). */
-export type LogContract = {
-  kind: 'contract'
+/** Handshake alanları: ajanın beklediği (expected) ya da bileşenden gelen (peer). */
+export type HandshakeInfo = { interfaceId: number; senderId: number; version: number; hash: string }
+
+/** Ajanın bir linkte gerçek bileşenle yaptığı arayüz handshake'i (run.link.handshake). */
+export type LogHandshake = {
+  kind: 'handshake'
   key: string
   ts: string
   runId: string
   interfaceName: string
-  peerName: string
-  status: 'matched' | 'mismatched' | 'unknown_interface' | 'no_response'
-  local: { version: number; hash: string } | null
-  peer: { version: number; hash: string } | null
+  status: 'ok' | 'wrong_interface' | 'wrong_component' | 'version_mismatch' | 'contract_mismatch' | 'no_response'
+  expected: HandshakeInfo | null
+  peer: HandshakeInfo | null
+  /** Bileşen ID'sini ada çevirir (yanlış bileşen satırı için) */
+  componentLabel: (id: number) => string
 }
 
-export type LogEntry = LogMessage | LogRun | LogContract
+export type LogEntry = LogMessage | LogRun | LogHandshake
 
 
 const typeCls = 'font-mono text-brand-focus'
@@ -237,35 +241,47 @@ function RunDivider({ r }: { r: LogRun }) {
   )
 }
 
-const CONTRACT_STATUS = {
-  matched: { text: 'eşleşti', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500' },
-  mismatched: { text: 'uyuşmuyor', cls: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500' },
-  unknown_interface: { text: 'bilinmeyen arayüz', cls: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
-  no_response: { text: 'cevap yok', cls: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
+const OK_TONE = { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500' }
+const BAD_TONE = { cls: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500' }
+const WARN_TONE = { cls: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' }
+
+const HANDSHAKE_STATUS = {
+  ok: { text: 'uyumlu', ...OK_TONE },
+  wrong_interface: { text: 'yanlış arayüz', ...BAD_TONE },
+  wrong_component: { text: 'yanlış bileşen', ...BAD_TONE },
+  version_mismatch: { text: 'versiyon farklı', ...BAD_TONE },
+  contract_mismatch: { text: 'aynı versiyon, içerik farklı', ...BAD_TONE },
+  no_response: { text: 'handshake gelmedi', ...WARN_TONE },
 } as const
 
-const contractLabel = (c: { version: number; hash: string } | null) =>
-  c ? `${c.version ? `v${c.version}` : 'taslak'} · ${c.hash.slice(0, 12)}` : '—'
+const ver = (v: number) => (v ? `v${v}` : 'kaydedilmemiş')
 
-function ContractRow({ c }: { c: LogContract }) {
-  const st = CONTRACT_STATUS[c.status]
-  const detail = c.status === 'no_response'
-    ? 'Bileşen sözleşme mesajına cevap vermedi (Permissive ya da eski üretilmiş kod olabilir)'
-    : `Test aracı ${contractLabel(c.local)} · ${c.peerName || 'bileşen'} ${contractLabel(c.peer)}`
+/** Satırın sağındaki açıklama: neyin uyuşmadığı, beklenen ↔ gelen. */
+function handshakeDetail(h: LogHandshake): string {
+  const { expected: e, peer: p } = h
+  switch (h.status) {
+    case 'ok': return p ? `${ver(p.version)} · ${p.hash.slice(0, 12)}` : ''
+    case 'wrong_interface': return `gelen arayüz #${p?.interfaceId ?? '?'}`
+    case 'wrong_component': return `beklenen ${e ? h.componentLabel(e.senderId) : '?'}, gelen ${p ? h.componentLabel(p.senderId) : '?'}`
+    case 'version_mismatch': return `beklenen ${e ? ver(e.version) : '?'}, gelen ${p ? ver(p.version) : '?'}`
+    case 'contract_mismatch': return `${e?.hash.slice(0, 12) ?? '?'} ≠ ${p?.hash.slice(0, 12) ?? '?'}`
+    case 'no_response': return 'bileşen handshake göndermedi (eski üretilmiş kod?)'
+  }
+}
+
+function HandshakeRow({ h }: { h: LogHandshake }) {
+  const st = HANDSHAKE_STATUS[h.status]
   return (
-    <div className="flex items-center gap-1.5 pl-1 pr-1.5 py-1.5" title={detail}>
-      <span className="font-mono text-[10px] text-ink-mute w-[52px] flex-shrink-0">{new Date(c.ts).toLocaleTimeString()}</span>
+    <div className="flex items-center gap-1.5 pl-1 pr-1.5 py-1.5">
+      <span className="font-mono text-[10px] text-ink-mute w-[52px] flex-shrink-0">{new Date(h.ts).toLocaleTimeString()}</span>
       <span className={`h-4 w-1 rounded-full flex-shrink-0 ${st.bar}`} />
       <span className="w-[13px] flex-shrink-0" />
-      <span className={`flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border ${st.cls}`}>Sözleşme</span>
+      <span className={`flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border ${st.cls}`}>Handshake</span>
       <span className="text-sm text-ink flex-1 truncate">
-        {c.interfaceName} <span className="text-[11px] text-ink-mute">· {st.text}</span>
+        {h.interfaceName || `arayüz #${h.peer?.interfaceId ?? h.expected?.interfaceId ?? '?'}`}
+        <span className="text-[11px] text-ink-mute"> · {st.text}</span>
       </span>
-      {c.status !== 'no_response' && (
-        <span className="flex-shrink-0 font-mono text-[10px] text-ink-mute whitespace-nowrap">
-          {c.status === 'mismatched' ? `${contractLabel(c.local)} ≠ ${contractLabel(c.peer)}` : contractLabel(c.peer)}
-        </span>
-      )}
+      <span className="flex-shrink-0 font-mono text-[10px] text-ink-mute whitespace-nowrap">{handshakeDetail(h)}</span>
     </div>
   )
 }
@@ -275,7 +291,7 @@ export default function MessageLog({ entries }: { entries: LogEntry[] }) {
     <div className="space-y-0.5">
       {entries.map((e) => (e.kind === 'run'
         ? <RunDivider key={e.key} r={e} />
-        : e.kind === 'contract' ? <ContractRow key={e.key} c={e} /> : <MessageRow key={e.key} m={e} />))}
+        : e.kind === 'handshake' ? <HandshakeRow key={e.key} h={e} /> : <MessageRow key={e.key} m={e} />))}
     </div>
   )
 }

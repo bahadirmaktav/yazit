@@ -695,15 +695,17 @@ export default function TestToolRunnerPage() {
         status: p.status === 'passed' ? 'passed' : 'failed', params: step?.params ?? [], actual, size: num(p.size),
         missingReason: !actual && p.status !== 'passed' ? str(p.reason) || 'zaman aşımı' : undefined,
       })
-    } else if (evt.event === 'run.link.contract') {
+    } else if (evt.event === 'run.link.handshake') {
       const view = (v: unknown) => {
         const o = v && typeof v === 'object' ? v as Record<string, unknown> : null
-        return o ? { version: num(o.version) ?? 0, hash: str(o.hash) } : null
+        return o ? { interfaceId: num(o.interfaceId) ?? 0, senderId: num(o.senderId) ?? 0, version: num(o.version) ?? 0, hash: str(o.hash) } : null
       }
-      const status = p.status === 'matched' || p.status === 'mismatched' || p.status === 'no_response' ? p.status : 'unknown_interface'
+      const statuses = ['ok', 'wrong_interface', 'wrong_component', 'version_mismatch', 'contract_mismatch', 'no_response'] as const
+      const status = statuses.find((s) => s === p.status) ?? 'wrong_interface'
       logEntries.push({
-        kind: 'contract', key, ts: evt.ts, runId, interfaceName: str(p.interface), peerName: plan ? componentName(plan.componentId) : '',
-        status, local: view(p.local), peer: view(p.peer),
+        kind: 'handshake', key, ts: evt.ts, runId, interfaceName: str(p.interfaceName), status,
+        expected: view(p.expected), peer: view(p.peer),
+        componentLabel: (id) => (components.some((c) => c.id === id) ? `${componentName(id)}(${id})` : `bileşen #${id}`),
       })
     } else if (evt.event === 'run.message.observed') {
       const messageId = num(p.observedMessageId)
@@ -720,18 +722,18 @@ export default function TestToolRunnerPage() {
   const shownLogEntries = logEntries.filter((e) => {
     if (logOnlyFailed) {
       const bad = e.kind === 'run' ? e.status === 'failed'
-        : e.kind === 'contract' ? e.status !== 'matched'
+        : e.kind === 'handshake' ? e.status !== 'ok'
         : e.status === 'failed' || e.direction === 'UNEXPECTED'
       if (!bad) return false
     }
     if (!logQ) return true
     const text = e.kind === 'run' ? e.title
-      : e.kind === 'contract' ? `${e.interfaceName} ${e.peerName}`
+      : e.kind === 'handshake' ? `handshake ${e.interfaceName}`
       : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
     return text.toLocaleLowerCase('tr').includes(logQ)
   })
   const shownRawEvents = agentEvents.filter((e) => !logQ || `${e.event} ${JSON.stringify(e.payload ?? {})}`.toLocaleLowerCase('tr').includes(logQ))
-  const logFailedCount = logEntries.filter((e) => (e.kind === 'message' && (e.status === 'failed' || e.direction === 'UNEXPECTED')) || (e.kind === 'contract' && e.status !== 'matched')).length
+  const logFailedCount = logEntries.filter((e) => (e.kind === 'message' && (e.status === 'failed' || e.direction === 'UNEXPECTED')) || (e.kind === 'handshake' && e.status !== 'ok')).length
   const messageParameters = (messageId: number) =>
     (messagesByComponent[systemMeta[messageId]?.senderId ?? -1] ?? []).find((m) => m.id === messageId)?.parameters ?? []
 
@@ -962,7 +964,7 @@ export default function TestToolRunnerPage() {
       window.alert(`Bağlantı ayarlarında port eksik: ${missingPorts.map(componentName).join(', ')}`)
       return
     }
-    // Sözleşme kontrolü için güncel hash'ler (editörde yapılan değişiklikler de girsin)
+    // Handshake için güncel versiyon/hash (editörde yapılan değişiklikler de girsin)
     let currentInterfaces = interfaces
     try {
       currentInterfaces = (await interfacesApi.list(pid)).data
@@ -972,11 +974,14 @@ export default function TestToolRunnerPage() {
     }
     const links = peerIds.map((peerId) => {
       const cfg = configs[keyFor(componentId, peerId)]
-      // Ajan, gerçek bileşenin göndereceği sözleşme mesajını bu bilgilerle cevaplar ve karşılaştırır
-      const contracts = currentInterfaces
+      // Ajan, simüle ettiği peer adına handshake gönderir ve gerçek bileşeninkini bu bilgilerle kontrol eder
+      const handshakes = currentInterfaces
         .filter((i) => (i.component_a_id === componentId && i.component_b_id === peerId) || (i.component_a_id === peerId && i.component_b_id === componentId))
-        .map((i) => ({ interface: i.name, version: i.has_draft_changes ? 0 : i.latest_version ?? 0, hash: i.contract_hash }))
-      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port), contracts }
+        .map((i) => ({
+          interfaceId: i.id, interfaceName: i.name, localId: peerId, remoteId: componentId,
+          version: i.has_draft_changes ? 0 : i.latest_version ?? 0, hash: i.contract_hash.slice(0, 16),
+        }))
+      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port), handshakes }
     })
 
     const options = messagesByComponent[componentId] ?? []
