@@ -2,11 +2,6 @@
   <img src="docs/assets/banner.svg" alt="Yazit: define interfaces, generate code, test behaviour" width="100%">
 </p>
 
-<p align="center">
-  <a href="https://github.com/bahadirmaktav/yazit/actions/workflows/ci.yml"><img src="https://github.com/bahadirmaktav/yazit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
-</p>
-
 Yazit is a web tool for the messages that travel between the parts of a system. Draw your
 components, describe what each one sends to the other, and Yazit generates the code for every
 component. Then it checks the real component against test scenarios over TCP.
