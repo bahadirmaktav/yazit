@@ -383,10 +383,6 @@ export default function Login() {
             </p>
           </div>
         </div>
-
-        <p className="text-xs text-[#9aa0ab] text-center lg:text-left">
-          YAZIT · Arayüz tanımlama ve kod üretim aracı
-        </p>
       </main>
     </div>
   )
