@@ -73,7 +73,7 @@ cmake --build . --target all
 ```
 Yalnızca `controller_app` üretilir (TCP server). Karşı taraf (Robot) gerçek bir uygulama değil, Test Tool ile simüle edilir: `example/test-scenarios/controller-motion.idltest.json` senaryosu Test Tool'dan import edilip koşturulur.
 
-`example/generated/` içeriği `example/scripts/setup_example.py` ile yeniden üretilir (`requests` gerekir; backend çalışıyor olmalı). Script `RobotControl` projesini DB'de silip baştan kurar. Dikkat: mesaj ID'leri DB'ye göre değişir (mevcut dosyalar ve `controller-motion.idltest.json` ID 1–8 kullanır) ve script dosyaları `example/` köküne yazar. `controller_app` artık el sıkışma bekler: senaryoyu Test Tool'dan koştururken ajan sözleşmeyi doğrular.
+`example/generated/` içeriği `example/scripts/setup_example.py` ile yeniden üretilir (`requests` gerekir; backend çalışıyor olmalı). Script `RobotControl` projesini DB'de silip baştan kurar. Dikkat: mesaj ID'leri DB'ye göre değişir (mevcut dosyalar ve `controller-motion.idltest.json` ID 1–8 kullanır) ve script dosyaları `example/` köküne yazar.
 
 ## Architecture
 
@@ -106,8 +106,8 @@ Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). 
 /projects/{id}/components/{id}
 /projects/{id}/interfaces/{id}/services/{id}/messages/{id}/parameters/{id}
 /projects/{id}/types/{id}/fields/{id}
-GET /projects/{id}/components/{id}/generate   ← ZIP blob (?release_id= → o sürümün versiyon snapshot'larından)
-GET /projects/{id}/components/{id}/preview    ← {files, source, interfaces, skipped} JSON (UI'daki kod önizleme, aynı ?release_id=)
+GET /projects/{id}/components/{id}/generate   ← ZIP blob
+GET /projects/{id}/components/{id}/preview    ← {"files": ...} JSON (UI'daki kod önizleme)
 PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesaj sırası (UI sürükle-bırak)
 /projects/{id}/scenarios/{id}                  ← test senaryoları (?kind=SYSTEM|COMPONENT)
 /projects/{id}/components/{id}/scenario-entries/{id}   ← POST {scenario_id}: senaryoyu karta bağla (COMPONENT ise yalnızca sahibine);
@@ -132,11 +132,10 @@ Güncellemeler `PATCH` ile yapılır.
 - `contract.build_contract()` arayüzün sözleşmesini üretir: bileşen adları, servisler, mesajlar (ID dahil), parametreler ve arayüzün **dolaylı kullandığı custom type'ların tam tanımları**. `contract_hash` bunun kanonik JSON'unun sha256'sıdır. Ortak bir tip değişince onu kullanan her arayüz taslak durumuna düşer (`affected_interfaces`). Sözleşmedeki tipler **ada göre** sıralıdır (DB ID'sine bağlı değil; startup'ta `_normalize_version_contracts()` eski snapshot'ları bu sıraya çevirip hash'i yeniden hesaplar).
 - **Taslağı geri alma** (`service.restore_interface`, UI'da "Geri al"): arayüzün servis/mesaj/parametreleri snapshot'tan baştan yazılır, mesajlar **aynı ID'leriyle** geri gelir; snapshot'taki tipler projede adlarıyla eşlenip tanımları geri yazılır (silinmişse yeniden oluşturulur, diğer tiplere dokunulmaz); arayüz ve bileşen adları da döner. Ortak tip / bileşen adı başka arayüzleri etkiliyorsa önizleme bunları listeler. Sonuç hash'i snapshot'la tutmazsa işlem rollback edilir (409).
 - `InterfaceOut.latest_version` / `has_draft_changes` liste route'unda güncel hash ile son versiyonun hash'i karşılaştırılarak hesaplanır (hiç versiyon yoksa taslak sayılır).
-- `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, ileride el sıkışma gibi sistem mesajları için). Boş servis/arayüz yalnızca `warning`.
+- `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, ileride sistem mesajları için). Boş servis/arayüz yalnızca `warning`.
 - Proje sürümü kullanıcının adlandırdığı bir seçkidir: her arayüz için bir versiyon, her zaman düzenlenebilir. Editör üst bandında seçilen sürüm (yalnızca UI state'i, varsayılan en yenisi) `frontend/src/lib/versionStatus.ts` ile rozetlere çevrilir: sürümdeki versiyon güncel değilse, taslak değişiklik varsa ya da arayüz sürümde yoksa arayüz listesinde, canvas kenarında ve iki bileşen kartında amber işaret çıkar.
-- Versiyon numarası 1–65535 (el sıkışmada `uint16`; 0 taslak demek). Zamanlar API'de UTC `...Z` döner (SQLite tz saklamaz).
-- **Kod üretimi** sözleşmeden yapılır (`versioning/service.py: codegen_sources` → `generator.InterfaceSource`): `release_id` yoksa güncel hal (güncel hash son versiyonla aynıysa o numara/tarih, değilse versiyon 0 + "WARNING" yorumu), varsa sürümdeki snapshot'lar (sürümde olmayan arayüz `skipped`). `Types.hpp` yalnızca bileşenin arayüzlerinin kullandığı tipleri bağımlılık sırasıyla içerir; iki snapshot aynı adlı tipi farklı tanımlıyorsa `TypeConflictError` → 409 `{message, conflicts}`. ZIP'e `yazit-versions.json` manifesti eklenir.
-- **Kanal ve el sıkışma** (`ServiceLink.hpp`, mesaj ID `0xFF00`): kanal başına bir `ServiceLink` kurulur, o karşı tarafla konuşan tüm servisler ona bağlanır (`Svc(link, receiver)`). Link channel'ın mesaj/state handler'larını sahiplenir (kullanıcı callback'i `link->setStateHandler`, log `link->setLogHandler`, varsayılan `std::cerr`) ve gelen mesajı ID'sine göre servise yönlendirir. `Connected` olunca her servis için bir frame gönderir: `{protocol=2, interface, service, version, contract_hash}`. Bir servis, karşı tarafın aynı interface/service için gönderdiği hash kendi hash'iyle eşleşene kadar veri alıp vermez (`send*()` `false`, sebep log'a); bağlantı kopunca sıfırlanır. Test ajanı plan linkindeki `contracts` ile bileşenin el sıkışmalarını bekler (ilki 3 sn, aynı anda gelenler için +200 ms; sonradan gelenler OUT adımında), her birini simüle peer adına yanıtlar, uyumsuzsa run'ı düşürür, hiç gelmezse (`missing`, eski kod / `mock_robot.py`) uyarıyla devam eder (`run.link.handshake` olayı, servis başına bir tane). Wire formatı değişirse `ServiceLink.hpp` şablonu ile `test-agent/src/index.js`'i birlikte güncelle.
+- Zamanlar API'de UTC `...Z` döner (SQLite tz saklamaz).
+- Kod üretimi her zaman güncel halden yapılır; versiyon bilgisi üretilen koda girmez (sürümden üretim ve el sıkışma henüz yok).
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
@@ -163,16 +162,14 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 | Dosya | Açıklama |
 |---|---|
 | `Serializer.hpp` | `write_be` / `read_be` template helpers (float dahil) |
-| `ServiceLink.hpp` | Kanal başına servis yönlendirme + sözleşme el sıkışması (`ServiceLink`) |
-| `Types.hpp` | Bileşenin arayüzlerinin kullandığı struct/enum/bitfield tanımları (varsa) |
-| `{A}_{B}_{Svc}.hpp/.cpp` | Somut servis sınıfı — `bool send*()` metodları, gelen mesaj dispatch'i, `kInterfaceVersion` / `kContractHash` sabitleri; constructor `std::shared_ptr<ServiceLink>` alır |
+| `Types.hpp` | Proje genelinde struct/enum/bitfield tanımları (custom type varsa) |
+| `{A}_{B}_{Svc}.hpp/.cpp` | Somut servis sınıfı — `send*()` metodları + gelen mesaj dispatch'i |
 | `I{A}_{B}_{Svc}Sender.hpp` | Outgoing mesajlar için pure virtual interface (mock testleri için) |
 | `I{A}_{B}_{Svc}Receiver.hpp` | Incoming mesajlar için pure virtual handler interface |
 | `CMakeLists.txt` | `YAZIT_COMM_DIR` değişkeni üzerinden `add_subdirectory` ile comm-lib'i alır; `_iface` yalnızca `yazit-channel`'a, `_example` ayrıca `yazit-comm`'a linklenir |
 | `example.cpp` | Kanal kurulumu için iskelet kod |
-| `yazit-versions.json` | Kaynak (güncel hal / sürüm) ve gömülen arayüz versiyonları |
 
-Servis sınıfı her zaman `I{...}Sender`'ı extend eder; constructor'da `ServiceLink`'e kendi gelen mesaj ID'leriyle bağlanır (`attach`), destructor'da ayrılır. Receiver referansı constructor'a geçirilir, gelen mesajlar link → `handleMessage_` üzerinden dispatch edilir. Aynı kanalda birden çok servis olabilir; kanalın handler'larını yalnızca link kurar.
+Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
 
 **Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir. Silinen bir mesajın ID'si tekrar verilmez: `Message` insert'inde ID `id_counters` tablosundaki sayaçtan atanır (`models.py`'deki `before_insert` listener'ı; sayaç startup'ta mevcut en büyük ID ile tohumlanır) — aksi halde eski versiyon snapshot'larındaki bir ID başka bir mesajı gösterirdi.
 
