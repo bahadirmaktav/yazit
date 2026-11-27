@@ -3,7 +3,7 @@ Kod üretim motoru.
 
 Girdi, bileşenin arayüzlerinin sözleşmeleridir (InterfaceSource; güncel halden ya da
 bir proje sürümündeki versiyon snapshot'larından). Bir bileşen için:
-  - Serializer.hpp, Handshake.hpp (sözleşme el sıkışması)
+  - Serializer.hpp, ServiceLink.hpp (kanal başına servis yönlendirme + sözleşme el sıkışması)
   - Types.hpp             (arayüzlerin kullandığı custom tipler)
   - {Local}_{Remote}_{Service}.hpp/.cpp     (servis sınıfı + versiyon sabitleri)
   - I{Local}_{Remote}_{Service}Sender/Receiver.hpp
@@ -408,17 +408,12 @@ public:
 _SERVICE_HPP = """\
 #pragma once
 
-#include "Handshake.hpp"
+#include "ServiceLink.hpp"
 #include "I{{ class_name }}Sender.hpp"
 #include "I{{ class_name }}Receiver.hpp"
-#include <yazit/IChannel.hpp>
 #include <array>
-#include <atomic>
 #include <cstdint>
-#include <cstring>
-#include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -428,58 +423,40 @@ _SERVICE_HPP = """\
 {% endif %}
 class {{ class_name }} : public I{{ class_name }}Sender {
 public:
-    // Interface contract this code was generated from. The service sends it to
-    // the peer right after the channel connects (see Handshake.hpp); data is
-    // exchanged only when both sides carry the same contract hash.
-    static constexpr const char* kLocalComponent       = "{{ svc.local_name }}";
-    static constexpr const char* kRemoteComponent      = "{{ svc.remote_name }}";
-    static constexpr const char* kInterfaceName        = "{{ svc.interface_name }}";
-    static constexpr const char* kServiceName          = "{{ svc.service_name }}";
-    static constexpr uint16_t    kInterfaceVersion     = {{ svc.version }};  // 0 = unsaved draft
-    static constexpr const char* kInterfaceVersionDate = "{{ svc.version_date }}";  // UTC, empty for a draft
-    static constexpr const char* kContractHash         = "{{ svc.contract_hash }}";
+    // Interface contract this code was generated from. It is sent to the peer
+    // when the channel connects (see ServiceLink.hpp); data is exchanged only
+    // when both sides carry the same contract hash.
+    static constexpr const char* kLocalComponent   = "{{ svc.local_name }}";
+    static constexpr const char* kRemoteComponent  = "{{ svc.remote_name }}";
+    static constexpr const char* kInterfaceName    = "{{ svc.interface_name }}";
+    static constexpr const char* kServiceName      = "{{ svc.service_name }}";
+    static constexpr uint16_t    kInterfaceVersion = {{ svc.version }};  // 0 = unsaved draft
+    static constexpr const char* kContractHash     = "{{ svc.contract_hash }}";
 
-    using StateHandler     = yazit::IChannel::StateHandler;
-    using HandshakeHandler = std::function<void(HandshakeState, const HandshakeInfo& peer)>;
-
-    {{ class_name }}(std::shared_ptr<yazit::IChannel> channel,
+    // link: the ServiceLink of the channel that connects to {{ svc.remote_name }}.
+    // Every service talking over that channel attaches to the same link.
+    {{ class_name }}(std::shared_ptr<ServiceLink> link,
                      I{{ class_name }}Receiver& receiver);
+    ~{{ class_name }}() override;
 
-    // The service owns the channel's state handler (it starts the handshake on
-    // Connected). Register your own state callback here, not on the channel.
-    void setStateHandler(StateHandler handler);
-    // Called when the peer's handshake arrives (Verified or Mismatch).
-    void setHandshakeHandler(HandshakeHandler handler);
-    // Receives every handshake / rejection log line. Default: std::cerr.
-    void setLogHandler(HandshakeLogHandler handler);
+    {{ class_name }}(const {{ class_name }}&) = delete;
+    {{ class_name }}& operator=(const {{ class_name }}&) = delete;
 
-    HandshakeState handshakeState() const { return handshake_.load(); }
-    HandshakeInfo localHandshake() const;
-    HandshakeInfo peerHandshake() const;
+    // True once the peer's handshake carried the same contract hash.
+    bool contractVerified() const { return endpoint_.verified.load(); }
 
     // Outgoing messages — call these to send data to the remote side.
-    // They return false (and log the reason) until the handshake is verified.
+    // They return false (and log the reason) until the contract is verified.
     {% for msg in outgoing_messages %}
     bool send{{ msg.name }}({{ msg.params | join(", ") }}) override;
     {% endfor %}
 
 private:
-    void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
-    void onChannelState_(yazit::ChannelState state);
-    void onHandshake_(const std::vector<uint8_t>& data);
-    bool ready_(const std::string& action);
-    void log_(const std::string& line);
+    void handleMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
 
-    std::shared_ptr<yazit::IChannel> channel_;
+    std::shared_ptr<ServiceLink> link_;
     I{{ class_name }}Receiver& receiver_;
-
-    std::atomic<HandshakeState> handshake_{HandshakeState::Pending};
-    mutable std::mutex mu_;
-    StateHandler stateHandler_;
-    HandshakeHandler handshakeHandler_;
-    HandshakeLogHandler logHandler_ = default_handshake_log;
-    HandshakeInfo peer_;
-    std::string mismatch_;
+    ServiceLink::Endpoint endpoint_;
 
     // Message type identifiers used in the framing header
     {% for msg in all_messages %}
@@ -489,106 +466,277 @@ private:
 """
 
 # ---------------------------------------------------------------------------
-# Template: Handshake.hpp
+# Template: ServiceLink.hpp
 # ---------------------------------------------------------------------------
 
-_HANDSHAKE_HPP = """\
+_LINK_HPP = """\
 #pragma once
 
 #include "Serializer.hpp"
 
+#include <yazit/IChannel.hpp>
+
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
-// Contract handshake (Yazit handshake protocol 1).
+// One ServiceLink per channel. Every generated service that talks over the
+// channel attaches to it. The link owns the channel's message and state
+// handlers, routes incoming frames to the right service and runs the contract
+// handshake. Close the channel before destroying the link and its services.
 //
-// Right after the channel connects, each service sends one handshake frame
-// (message id kHandshakeMsgId) describing the interface contract it was
-// generated from. Data messages are exchanged only after the peer's handshake
-// has arrived and its contract hash equals ours. Until then, and after a
-// mismatch, incoming data is dropped and send*() returns false; every rejection
-// is reported through the service's log handler.
+// Contract handshake: when the channel connects, each attached service sends
+// one frame (message id kHandshakeMsgId) with its contract. A service exchanges
+// data only after the peer's frame for the same interface/service has arrived
+// with an equal contract hash. Until then incoming data is dropped, send*()
+// returns false and the reason goes to the log handler.
 //
-// Payload (big-endian, Serializer.hpp encoding):
-//   uint8  protocol           kHandshakeProtocol
-//   string component          sender component name
+// Handshake payload (big-endian, Serializer.hpp encoding):
+//   uint8  protocol        kHandshakeProtocol
 //   string interface_name
 //   string service
-//   uint16 interface_version  0 = generated from an unsaved draft
-//   string version_date       UTC ISO-8601 time the version was saved, empty for a draft
-//   string contract_hash      sha256 (hex) of the interface contract
-//   string build_time         __DATE__ " " __TIME__ of the sender's service code
+//   uint16 version         interface version, 0 = generated from unsaved changes
+//   string contract_hash   sha256 (hex) of the interface contract
 
 constexpr uint16_t kHandshakeMsgId    = 0xFF00;
-constexpr uint8_t  kHandshakeProtocol = 1;
+constexpr uint8_t  kHandshakeProtocol = 2;
 
-enum class HandshakeState { Pending, Verified, Mismatch };
-
-struct HandshakeInfo {
-    uint8_t     protocol = kHandshakeProtocol;
-    std::string component;
-    std::string interface_name;
-    std::string service;
-    uint16_t    interface_version = 0;
-    std::string version_date;
-    std::string contract_hash;
-    std::string build_time;
+struct ServiceContract {
+    const char* interface_name = "";
+    const char* service        = "";
+    uint16_t    version        = 0;
+    const char* contract_hash  = "";
 };
 
-using HandshakeLogHandler = std::function<void(const std::string&)>;
+class ServiceLink {
+public:
+    using StateHandler   = yazit::IChannel::StateHandler;
+    using LogHandler     = std::function<void(const std::string&)>;
+    using MessageHandler = yazit::IChannel::MessageHandler;
 
-inline void default_handshake_log(const std::string& line)
-{
-    std::cerr << "[yazit] " << line << '\\n';
-}
+    // Per-service registration, owned by the generated service.
+    struct Endpoint {
+        ServiceContract       contract;
+        std::vector<uint16_t> incoming_ids;
+        MessageHandler        on_message;
+        std::atomic<bool>     verified{false};
+        std::string           problem;  // mismatch reason (guarded by the link), empty while pending
+    };
 
-inline std::vector<uint8_t> encode_handshake(const HandshakeInfo& h)
-{
-    std::vector<uint8_t> v;
-    write_be(v, h.protocol);
-    write_string(v, h.component);
-    write_string(v, h.interface_name);
-    write_string(v, h.service);
-    write_be(v, h.interface_version);
-    write_string(v, h.version_date);
-    write_string(v, h.contract_hash);
-    write_string(v, h.build_time);
-    return v;
-}
+    explicit ServiceLink(std::shared_ptr<yazit::IChannel> channel)
+        : channel_(std::move(channel))
+    {
+        channel_->setMessageHandler(
+            [this](uint16_t t, const std::vector<uint8_t>& d) { onFrame_(t, d); });
+        channel_->setStateHandler(
+            [this](yazit::ChannelState s) { onState_(s); });
+    }
 
-// Throws DecodeError on a truncated payload.
-inline HandshakeInfo decode_handshake(const std::vector<uint8_t>& data)
-{
-    HandshakeInfo h;
-    size_t off = 0;
-    h.protocol = read_be<uint8_t>(data, off);
-    if (h.protocol != kHandshakeProtocol)
-        return h;  // unknown layout: keep only the protocol number
-    h.component         = read_string(data, off);
-    h.interface_name    = read_string(data, off);
-    h.service           = read_string(data, off);
-    h.interface_version = read_be<uint16_t>(data, off);
-    h.version_date      = read_string(data, off);
-    h.contract_hash     = read_string(data, off);
-    h.build_time        = read_string(data, off);
-    return h;
-}
+    ~ServiceLink()
+    {
+        channel_->setMessageHandler(nullptr);
+        channel_->setStateHandler(nullptr);
+    }
 
-// "Robot v3 (2026-11-27T14:32:05Z, built Nov 27 2026 10:00:00, hash 1a2b3c4d)"
-inline std::string describe_handshake(const HandshakeInfo& h)
-{
-    std::string s = h.component.empty() ? std::string("?") : h.component;
-    s += h.interface_version == 0 ? " draft" : " v" + std::to_string(h.interface_version);
-    s += " (";
-    if (!h.version_date.empty())
-        s += h.version_date + ", ";
-    s += "built " + (h.build_time.empty() ? std::string("?") : h.build_time);
-    s += ", hash " + h.contract_hash.substr(0, 8) + ")";
-    return s;
-}
+    ServiceLink(const ServiceLink&) = delete;
+    ServiceLink& operator=(const ServiceLink&) = delete;
+
+    const std::shared_ptr<yazit::IChannel>& channel() const { return channel_; }
+
+    // The link owns the channel's state handler: register your own callback here.
+    void setStateHandler(StateHandler handler)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stateHandler_ = std::move(handler);
+    }
+
+    // Receives handshake results and refused messages. Default: std::cerr.
+    void setLogHandler(LogHandler handler)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        logHandler_ = std::move(handler);
+    }
+
+    // --- Used by the generated services ---
+
+    void attach(Endpoint* ep)
+    {
+        bool have_peer = false;
+        Peer peer;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            endpoints_.push_back(ep);
+            for (uint16_t id : ep->incoming_ids)
+                routes_[id] = ep;
+            auto it = peers_.find(key_(ep->contract.interface_name, ep->contract.service));
+            if (it != peers_.end()) { have_peer = true; peer = it->second; }
+        }
+        // Attached after the channel connected: introduce ourselves now
+        if (channel_->state() == yazit::ChannelState::Connected)
+            sendHandshake_(*ep);
+        if (have_peer)
+            verify_(*ep, peer);
+    }
+
+    void detach(Endpoint* ep)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        endpoints_.erase(std::remove(endpoints_.begin(), endpoints_.end(), ep), endpoints_.end());
+        for (auto it = routes_.begin(); it != routes_.end();)
+            it = it->second == ep ? routes_.erase(it) : std::next(it);
+    }
+
+    // True when the endpoint may exchange data; otherwise logs why `action` was refused.
+    bool ready(Endpoint& ep, const std::string& action)
+    {
+        if (ep.verified.load())
+            return true;
+        std::string problem;
+        { std::lock_guard<std::mutex> lk(mu_); problem = ep.problem; }
+        log_(label_(ep) + ": " + action + " refused - "
+             + (problem.empty() ? "contract handshake with the peer has not completed" : problem));
+        return false;
+    }
+
+    bool send(uint16_t type, const std::vector<uint8_t>& payload) { return channel_->send(type, payload); }
+
+private:
+    struct Peer { uint16_t version = 0; std::string hash; };
+
+    static std::string key_(const std::string& iface, const std::string& service) { return iface + "/" + service; }
+    static std::string label_(const Endpoint& ep) { return key_(ep.contract.interface_name, ep.contract.service); }
+    static std::string version_(uint16_t v) { return v == 0 ? std::string("draft") : "v" + std::to_string(v); }
+
+    void onState_(yazit::ChannelState state)
+    {
+        std::vector<Endpoint*> eps;
+        StateHandler h;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            peers_.clear();
+            for (Endpoint* ep : endpoints_) { ep->verified = false; ep->problem.clear(); }
+            eps = endpoints_;
+            h = stateHandler_;
+        }
+        if (state == yazit::ChannelState::Connected)
+            for (Endpoint* ep : eps)
+                sendHandshake_(*ep);
+        if (h) h(state);
+    }
+
+    void sendHandshake_(const Endpoint& ep)
+    {
+        std::vector<uint8_t> v;
+        write_be(v, kHandshakeProtocol);
+        write_string(v, ep.contract.interface_name);
+        write_string(v, ep.contract.service);
+        write_be(v, ep.contract.version);
+        write_string(v, ep.contract.contract_hash);
+        if (!channel_->send(kHandshakeMsgId, v))
+            log_(label_(ep) + ": could not send the contract handshake");
+    }
+
+    void onFrame_(uint16_t type, const std::vector<uint8_t>& data)
+    {
+        if (type == kHandshakeMsgId) {
+            onHandshake_(data);
+            return;
+        }
+        Endpoint* ep = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            auto it = routes_.find(type);
+            if (it != routes_.end()) ep = it->second;
+        }
+        if (!ep) {
+            log_("incoming message " + std::to_string(type) + " dropped - no attached service handles it");
+            return;
+        }
+        if (ready(*ep, "incoming message " + std::to_string(type)))
+            ep->on_message(type, data);
+    }
+
+    void onHandshake_(const std::vector<uint8_t>& data)
+    {
+        std::string iface, service;
+        Peer peer;
+        try {
+            size_t off = 0;
+            const uint8_t protocol = read_be<uint8_t>(data, off);
+            if (protocol != kHandshakeProtocol) {
+                log_("peer handshake protocol " + std::to_string(protocol) + " is not supported (expected "
+                     + std::to_string(kHandshakeProtocol) + ") - regenerate the code on both sides");
+                return;
+            }
+            iface        = read_string(data, off);
+            service      = read_string(data, off);
+            peer.version = read_be<uint16_t>(data, off);
+            peer.hash    = read_string(data, off);
+        } catch (const DecodeError&) {
+            log_("malformed contract handshake dropped");
+            return;
+        }
+
+        Endpoint* ep = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            peers_[key_(iface, service)] = peer;
+            for (Endpoint* e : endpoints_)
+                if (iface == e->contract.interface_name && service == e->contract.service) { ep = e; break; }
+        }
+        if (ep)
+            verify_(*ep, peer);
+        else
+            log_(key_(iface, service) + ": peer offers this service, no local service attached");
+    }
+
+    void verify_(Endpoint& ep, const Peer& peer)
+    {
+        const bool ok = peer.hash == ep.contract.contract_hash;
+        std::string line;
+        if (ok) {
+            line = label_(ep) + ": contract verified with peer " + version_(peer.version);
+        } else {
+            const uint16_t local = ep.contract.version;
+            line = label_(ep) + ": contract mismatch - local " + version_(local)
+                 + " (" + std::string(ep.contract.contract_hash).substr(0, 8) + "), peer "
+                 + version_(peer.version) + " (" + peer.hash.substr(0, 8) + ")";
+            if (local != 0 && peer.version != 0 && local != peer.version)
+                line += peer.version < local ? ", peer is older" : ", peer is newer";
+            line += "; data exchange blocked";
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            ep.problem = ok ? std::string() : line;
+        }
+        ep.verified = ok;
+        log_(line);
+    }
+
+    void log_(const std::string& line)
+    {
+        LogHandler h;
+        { std::lock_guard<std::mutex> lk(mu_); h = logHandler_; }
+        if (h) h(line);
+    }
+
+    std::shared_ptr<yazit::IChannel> channel_;
+    std::mutex mu_;
+    std::vector<Endpoint*> endpoints_;
+    std::map<uint16_t, Endpoint*> routes_;
+    std::map<std::string, Peer> peers_;  // peer handshakes received on this connection
+    StateHandler stateHandler_;
+    LogHandler logHandler_ = [](const std::string& line) { std::cerr << "[yazit] " << line << '\\n'; };
+};
 """
 
 # ---------------------------------------------------------------------------
@@ -709,154 +857,27 @@ _SERVICE_CPP = """\
 #include "{{ class_name }}.hpp"
 #include "Serializer.hpp"
 
-#include <stdexcept>
 #include <utility>
-
-namespace {
-// Compile time of this file, sent in the handshake to tell builds apart.
-const char* const kBuildTime = __DATE__ " " __TIME__;
-}
 
 // ---------------------------------------------------------------------------
 
 {{ class_name }}::{{ class_name }}(
-    std::shared_ptr<yazit::IChannel> channel,
+    std::shared_ptr<ServiceLink> link,
     I{{ class_name }}Receiver& receiver)
-    : channel_(std::move(channel))
+    : link_(std::move(link))
     , receiver_(receiver)
 {
-    channel_->setMessageHandler(
-        [this](uint16_t t, const std::vector<uint8_t>& d) {
-            handleRawMessage_(t, d);
-        });
-    channel_->setStateHandler(
-        [this](yazit::ChannelState s) {
-            onChannelState_(s);
-        });
+    endpoint_.contract = {kInterfaceName, kServiceName, kInterfaceVersion, kContractHash};
+    endpoint_.incoming_ids = { {% for msg in incoming_messages %}k{{ msg.name }}Id{{ ", " if not loop.last }}{% endfor %} };
+    endpoint_.on_message = [this](uint16_t t, const std::vector<uint8_t>& d) {
+        handleMessage_(t, d);
+    };
+    link_->attach(&endpoint_);
 }
 
-void {{ class_name }}::setStateHandler(StateHandler handler)
+{{ class_name }}::~{{ class_name }}()
 {
-    std::lock_guard<std::mutex> lk(mu_);
-    stateHandler_ = std::move(handler);
-}
-
-void {{ class_name }}::setHandshakeHandler(HandshakeHandler handler)
-{
-    std::lock_guard<std::mutex> lk(mu_);
-    handshakeHandler_ = std::move(handler);
-}
-
-void {{ class_name }}::setLogHandler(HandshakeLogHandler handler)
-{
-    std::lock_guard<std::mutex> lk(mu_);
-    logHandler_ = std::move(handler);
-}
-
-HandshakeInfo {{ class_name }}::localHandshake() const
-{
-    HandshakeInfo h;
-    h.component         = kLocalComponent;
-    h.interface_name    = kInterfaceName;
-    h.service           = kServiceName;
-    h.interface_version = kInterfaceVersion;
-    h.version_date      = kInterfaceVersionDate;
-    h.contract_hash     = kContractHash;
-    h.build_time        = kBuildTime;
-    return h;
-}
-
-HandshakeInfo {{ class_name }}::peerHandshake() const
-{
-    std::lock_guard<std::mutex> lk(mu_);
-    return peer_;
-}
-
-// --- Contract handshake ---
-
-void {{ class_name }}::onChannelState_(yazit::ChannelState state)
-{
-    if (state == yazit::ChannelState::Connected) {
-        handshake_ = HandshakeState::Pending;
-        if (!channel_->send(kHandshakeMsgId, encode_handshake(localHandshake())))
-            log_(std::string(kInterfaceName) + "/" + kServiceName + ": could not send the contract handshake");
-    } else {
-        handshake_ = HandshakeState::Pending;
-    }
-
-    StateHandler h;
-    { std::lock_guard<std::mutex> lk(mu_); h = stateHandler_; }
-    if (h) h(state);
-}
-
-void {{ class_name }}::onHandshake_(const std::vector<uint8_t>& data)
-{
-    const HandshakeInfo local = localHandshake();
-    HandshakeInfo peer;
-    std::string problem;
-    try {
-        peer = decode_handshake(data);
-        if (peer.protocol != kHandshakeProtocol)
-            problem = "unsupported handshake protocol " + std::to_string(peer.protocol);
-        else if (peer.service != local.service)
-            problem = "peer service is " + peer.service;
-        else if (peer.contract_hash != local.contract_hash)
-            problem = peer.interface_version != 0 && local.interface_version != 0
-                      && peer.interface_version != local.interface_version
-                ? (peer.interface_version < local.interface_version
-                       ? "peer runs an older contract" : "peer runs a newer contract")
-                : "contract hash differs";
-    } catch (const DecodeError&) {
-        problem = "malformed handshake";
-    }
-
-    const std::string label = std::string(kInterfaceName) + "/" + kServiceName;
-    std::string line;
-    if (problem.empty()) {
-        line = label + ": contract verified with " + describe_handshake(peer);
-    } else {
-        line = label + " contract mismatch: local " + describe_handshake(local)
-             + ", peer " + describe_handshake(peer) + " - " + problem
-             + "; data exchange blocked";
-    }
-
-    HandshakeHandler h;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        peer_ = peer;
-        mismatch_ = problem.empty() ? std::string() : line;
-        h = handshakeHandler_;
-    }
-    const HandshakeState state = problem.empty() ? HandshakeState::Verified : HandshakeState::Mismatch;
-    handshake_ = state;
-    log_(line);
-    if (h) h(state, peer);
-}
-
-bool {{ class_name }}::ready_(const std::string& action)
-{
-    switch (handshake_.load()) {
-    case HandshakeState::Verified:
-        return true;
-    case HandshakeState::Pending:
-        log_(std::string(kInterfaceName) + "/" + kServiceName + ": " + action
-             + " refused - contract handshake with the peer has not completed");
-        return false;
-    case HandshakeState::Mismatch:
-    default: {
-        std::string reason;
-        { std::lock_guard<std::mutex> lk(mu_); reason = mismatch_; }
-        log_(action + " refused - " + reason);
-        return false;
-    }
-    }
-}
-
-void {{ class_name }}::log_(const std::string& line)
-{
-    HandshakeLogHandler h;
-    { std::lock_guard<std::mutex> lk(mu_); h = logHandler_; }
-    if (h) h(line);
+    link_->detach(&endpoint_);
 }
 
 // --- Outgoing messages ---
@@ -864,27 +885,21 @@ void {{ class_name }}::log_(const std::string& line)
 {% for msg in outgoing_messages %}
 bool {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 {
-    if (!ready_("send{{ msg.name }}"))
+    if (!link_->ready(endpoint_, "send{{ msg.name }}"))
         return false;
     std::vector<uint8_t> payload;
     {% for p in msg.raw_params %}
     {{ p | serialize_expr }}
     {% endfor %}
-    return channel_->send(k{{ msg.name }}Id, payload);
+    return link_->send(k{{ msg.name }}Id, payload);
 }
 
 {% endfor %}
 // --- Incoming message dispatch ---
 
-void {{ class_name }}::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
+// Called by the link for this service's message ids once the contract is verified.
+void {{ class_name }}::handleMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
-    if (msg_type == kHandshakeMsgId) {
-        onHandshake_(data);
-        return;
-    }
-    if (!ready_("incoming message " + std::to_string(msg_type)))
-        return;
-
     {% if incoming_messages %}
     {% if not (incoming_messages | selectattr('raw_params') | list) %}
     (void)data;  // no incoming message on this service has parameters
@@ -1001,31 +1016,29 @@ public:
 
 int main()
 {
-    // TODO: replace with your actual channel setup.
-    // Client side example:
-    //   auto channel = std::make_shared<yazit::TcpClientChannel>("127.0.0.1", PORT);
-    //   channel->setReconnectInterval(std::chrono::seconds(2));
-    //
-    // Server side example:
-    //   auto channel = std::make_shared<yazit::TcpServerChannel>(PORT);
+    // One channel per peer component. Wrap it in a ServiceLink; every service
+    // that talks to that peer attaches to the same link (they share the channel).
+    // Use TcpClientChannel / TcpServerChannel or your own yazit::IChannel.
+{% for remote, svcs in services | groupby("remote_name") %}
+    {% set n = loop.index %}
 
-    //
-    // Or use your own transport: any class implementing yazit::IChannel works.
-
-    std::shared_ptr<yazit::IChannel> channel; // replace with TcpClientChannel, TcpServerChannel or your own IChannel
-
-    {% for svc in services %}
-    My{{ svc.class_name }}Receiver receiver_{{ loop.index }};
-    {{ svc.class_name }} svc_{{ loop.index }}(channel, receiver_{{ loop.index }});
-    // Data flows only after both sides agree on the contract (v{{ svc.version }}, hash {{ svc.contract_hash[:8] }}).
-    // svc_{{ loop.index }}.setHandshakeHandler([](HandshakeState state, const HandshakeInfo& peer) {
-    //     if (state == HandshakeState::Verified) { /* safe to send now */ }
-    // });
-    // channel->open();
+    // --- {{ remote }} ---
+    // auto channel_{{ n }} = std::make_shared<yazit::TcpClientChannel>("127.0.0.1", PORT);
+    // channel_{{ n }}->setReconnectInterval(std::chrono::seconds(2));
+    //   or: auto channel_{{ n }} = std::make_shared<yazit::TcpServerChannel>(PORT);
+    // auto link_{{ n }} = std::make_shared<ServiceLink>(channel_{{ n }});
+    {% for svc in svcs %}
+    // My{{ svc.class_name }}Receiver receiver_{{ n }}_{{ loop.index }};
+    // {{ svc.class_name }} svc_{{ n }}_{{ loop.index }}(link_{{ n }}, receiver_{{ n }}_{{ loop.index }});  // v{{ svc.version }}, hash {{ svc.contract_hash[:8] }}
+    {% endfor %}
+    // channel_{{ n }}->open();
+    {% for svc in svcs %}
+    {% set i = loop.index %}
     {% for msg in svc.outgoing_messages %}
-    // svc_{{ loop.index }}.send{{ msg.name }}(/* args */);  // false until the handshake is verified
+    // svc_{{ n }}_{{ i }}.send{{ msg.name }}(/* args */);  // false until the contract is verified
     {% endfor %}
     {% endfor %}
+{% endfor %}
 
     return 0;
 }
@@ -1237,7 +1250,7 @@ def _build_file_dict(
             bitfield_infos_map[ct.id] = infos
 
     files[f"{prefix}/Serializer.hpp"] = _SERIALIZER_HPP
-    files[f"{prefix}/Handshake.hpp"] = _HANDSHAKE_HPP
+    files[f"{prefix}/ServiceLink.hpp"] = _LINK_HPP
 
     if has_custom_types:
         files[f"{prefix}/Types.hpp"] = _env.from_string(_TYPES_HPP).render(
