@@ -7,11 +7,14 @@ import ReactFlow, {
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import {
-  ArrowLeft, ChevronRight, Code2, Cpu, FlaskConical, GitBranch, MousePointerClick, Plus, Workflow,
+  AlertTriangle, ArrowLeft, ChevronRight, Code2, Cpu, FlaskConical, GitBranch, MousePointerClick, Plus, Tag,
+  Workflow,
 } from 'lucide-react'
 
-import { codegenApi, componentsApi, interfacesApi, projectsApi, typesApi } from '../api/client'
-import type { Component, CustomType, GeneratedFile, Interface } from '../api/types'
+import { codegenApi, componentsApi, interfacesApi, projectsApi, releasesApi, typesApi } from '../api/client'
+import type { Component, CustomType, GeneratedFile, Interface, ProjectRelease } from '../api/types'
+import ReleasesModal from '../components/versioning/ReleasesModal'
+import { componentReleaseWarnings, interfaceReleaseInfo, versionLabel } from '../lib/versionStatus'
 import ComponentNode from '../components/canvas/ComponentNode'
 import CustomMiniMap from '../components/canvas/CustomMiniMap'
 import InterfaceEdge from '../components/canvas/InterfaceEdge'
@@ -54,6 +57,11 @@ export default function ProjectEditor() {
   const [selectedInterface, setSelectedInterface] = useState<Interface | null>(null)
   const [typesMode, setTypesMode] = useState<TypesPanelMode>('normal')
 
+  // Proje sürümleri — seçim yalnızca UI state'inde (varsayılan: en son oluşturulan)
+  const [releases, setReleases] = useState<ProjectRelease[]>([])
+  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null)
+  const [releasesOpen, setReleasesOpen] = useState(false)
+
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
 
@@ -82,18 +90,38 @@ export default function ProjectEditor() {
   const [ifaceForm, setIfaceForm]     = useState({ name: '', component_a_id: '', component_b_id: '' })
 
   // ── Veri yükleme ──────────────────────────────────────────────────────────
+  const loadReleases = useCallback(async () => {
+    const res = await releasesApi.list(pid)
+    setReleases(res.data)
+    setSelectedReleaseId((cur) =>
+      cur !== null && res.data.some((r) => r.id === cur) ? cur : (res.data[0]?.id ?? null))
+  }, [pid])
+
   const loadAll = useCallback(async () => {
     const [compsRes, ifacesRes, typesRes, projectsRes] = await Promise.all([
       componentsApi.list(pid),
       interfacesApi.list(pid),
       typesApi.list(pid),
       projectsApi.list(),
+      loadReleases(),
     ])
     setComponents(compsRes.data)
     setInterfaces(ifacesRes.data)
     setCustomTypes(typesRes.data)
     setProjectName(projectsRes.data.find((project) => project.id === pid)?.name ?? `Proje ${pid}`)
+  }, [pid, loadReleases])
+
+  /** Arayüz içeriği değişince versiyon / taslak durumunu yenile. */
+  const refreshInterfaces = useCallback(async () => {
+    const res = await interfacesApi.list(pid)
+    setInterfaces(res.data)
   }, [pid])
+
+  const selectedRelease = releases.find((r) => r.id === selectedReleaseId) ?? null
+  // Seçili arayüzün güncel durumu (latest_version / has_draft_changes) listeden gelir
+  const currentInterface = selectedInterface
+    ? interfaces.find((i) => i.id === selectedInterface.id) ?? selectedInterface
+    : null
 
   useEffect(() => { loadAll() }, [loadAll])
 
@@ -103,7 +131,7 @@ export default function ProjectEditor() {
       id: String(c.id),
       type: 'component',
       position: layoutPosition(i, components.length),
-      data: { label: c.name },
+      data: { label: c.name, warnings: componentReleaseWarnings(c.id, interfaces, selectedRelease) },
     }))
 
     const newEdges: Edge[] = interfaces.map((iface) => ({
@@ -112,12 +140,20 @@ export default function ProjectEditor() {
       target: String(iface.component_b_id),
       type: 'interface',
       selected: selectedInterface?.id === iface.id,
-      data: { label: iface.name },
+      data: {
+        label: iface.name,
+        version: versionLabel(iface),
+        draft: iface.has_draft_changes,
+        warning: (() => {
+          const info = interfaceReleaseInfo(iface, selectedRelease)
+          return info.status === 'outdated' || info.status === 'missing' ? info.message : ''
+        })(),
+      },
     }))
 
     setNodes(newNodes)
     setEdges(newEdges)
-  }, [components, interfaces, selectedInterface, setNodes, setEdges])
+  }, [components, interfaces, selectedInterface, selectedRelease, setNodes, setEdges])
 
   // ── Edge tıklama ──────────────────────────────────────────────────────────
   const onEdgeClick: EdgeMouseHandler = useCallback((_event, edge) => {
@@ -235,6 +271,29 @@ export default function ProjectEditor() {
           <ChevronRight size={14} className="text-white/40 flex-shrink-0" />
           <span className="font-medium truncate">{projectName}</span>
         </nav>
+
+        {/* Proje sürümü seçici */}
+        <div className="relative ml-auto flex items-center gap-1.5">
+          <Tag size={14} className="text-white/60" />
+          <span className="text-xs text-white/60">Sürüm</span>
+          <select
+            value={selectedReleaseId ?? ''}
+            onChange={(e) => setSelectedReleaseId(e.target.value ? Number(e.target.value) : null)}
+            title="Rozetler bu sürüme göre gösterilir"
+            className="h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2 text-sm text-white
+                       focus:outline-none focus:ring-2 focus:ring-white/30 [&>option]:text-ink"
+          >
+            <option value="">{releases.length === 0 ? 'Sürüm yok' : 'Seçili değil'}</option>
+            {releases.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+          <button
+            onClick={() => setReleasesOpen(true)}
+            className="h-8 px-3 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 border border-white/15
+                       text-white/90 hover:text-white transition-colors"
+          >
+            Sürümleri yönet
+          </button>
+        </div>
       </header>
 
       {/* Main area */}
@@ -243,13 +302,14 @@ export default function ProjectEditor() {
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
           <div className="flex-1 min-h-0 overflow-hidden">
-            {selectedInterface ? (
+            {currentInterface ? (
               <RightPanel
                 projectId={pid}
-                iface={selectedInterface}
+                iface={currentInterface}
                 components={components}
                 customTypeNames={customTypeNames}
                 onClose={() => setSelectedInterface(null)}
+                onChanged={refreshInterfaces}
               />
             ) : (
               <div className="h-full flex flex-col">
@@ -424,6 +484,7 @@ export default function ProjectEditor() {
                       >
                         <Cpu size={13} className="text-ink-mute flex-shrink-0" />
                         <span className="text-sm text-ink flex-1 truncate">{c.name}</span>
+                        <ComponentWarning warnings={componentReleaseWarnings(c.id, interfaces, selectedRelease)} />
                         <button
                           onClick={() => handlePreview(c)}
                           className="flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-medium
@@ -457,6 +518,8 @@ export default function ProjectEditor() {
                       const compA = components.find((c) => c.id === iface.component_a_id)
                       const compB = components.find((c) => c.id === iface.component_b_id)
                       const isSelected = selectedInterface?.id === iface.id
+                      const info = interfaceReleaseInfo(iface, selectedRelease)
+                      const warn = info.status === 'outdated' || info.status === 'missing'
                       return (
                         <button
                           key={iface.id}
@@ -469,7 +532,25 @@ export default function ProjectEditor() {
                         >
                           <GitBranch size={13} className={`flex-shrink-0 ${isSelected ? 'text-brand-focus' : 'text-ink-mute'}`} />
                           <span className="font-medium truncate">{iface.name}</span>
-                          <span className="text-xs text-ink-mute truncate">
+                          <span
+                            title={iface.latest_version === null
+                              ? 'Henüz kaydedilmiş versiyon yok'
+                              : iface.has_draft_changes
+                              ? `v${iface.latest_version} sonrasında kaydedilmemiş değişiklik var`
+                              : `Güncel hal v${iface.latest_version} ile aynı`}
+                            className={`flex-shrink-0 px-1.5 rounded text-[10px] font-semibold font-mono border
+                              ${iface.has_draft_changes
+                                ? 'bg-amber-50 text-amber-700 border-amber-200/70'
+                                : 'bg-brand/[0.05] text-brand border-brand/15'}`}
+                          >
+                            {versionLabel(iface)}
+                          </span>
+                          {warn && (
+                            <span title={info.message} className="flex-shrink-0 text-amber-500">
+                              <AlertTriangle size={13} />
+                            </span>
+                          )}
+                          <span className="ml-auto pl-2 min-w-0 text-xs text-ink-mute truncate text-right">
                             {compA?.name} ↔ {compB?.name}
                           </span>
                         </button>
@@ -483,6 +564,18 @@ export default function ProjectEditor() {
           </div>}
         </div>
       </div>
+
+      <ReleasesModal
+        open={releasesOpen}
+        projectId={pid}
+        interfaces={interfaces}
+        components={components}
+        releases={releases}
+        selectedId={selectedReleaseId}
+        onSelect={setSelectedReleaseId}
+        onChanged={loadReleases}
+        onClose={() => setReleasesOpen(false)}
+      />
 
       {/* Add Component Modal */}
       <Modal tone="light" open={addCompOpen} onClose={() => setAddCompOpen(false)} title="Bileşen ekle">
@@ -561,5 +654,15 @@ export default function ProjectEditor() {
         </div>
       </Modal>
     </div>
+  )
+}
+
+/** Bileşenin, seçili sürümle uyuşmayan arayüzleri varsa gösterilen işaret. */
+function ComponentWarning({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null
+  return (
+    <span title={warnings.join('\n')} className="flex-shrink-0 text-amber-500">
+      <AlertTriangle size={13} />
+    </span>
   )
 }

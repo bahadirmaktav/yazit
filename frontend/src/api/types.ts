@@ -22,6 +22,62 @@ export interface Interface {
   name: string
   component_a_id: number
   component_b_id: number
+  /** En son kaydedilmiş versiyon numarası (hiç yoksa null). */
+  latest_version: number | null
+  /** Güncel hal son versiyondan farklı mı (hiç versiyon yoksa true). */
+  has_draft_changes: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Versiyonlama
+// ---------------------------------------------------------------------------
+
+export interface InterfaceVersion {
+  id: number
+  interface_id: number
+  number: number
+  contract_hash: string
+  note: string
+  created_at: string
+}
+
+export interface ContractChange {
+  kind: 'added' | 'removed' | 'changed'
+  target: 'interface' | 'component' | 'service' | 'message' | 'type'
+  name: string
+  detail: string
+}
+
+export interface ContractIssue {
+  level: 'error' | 'warning'
+  path: string
+  message: string
+}
+
+export interface InterfaceDraft {
+  has_changes: boolean
+  latest_version: number | null
+  suggested_number: number
+  contract_hash: string
+  changes: ContractChange[]
+  issues: ContractIssue[]
+  affected_interfaces: { id: number; name: string; types: string[] }[]
+}
+
+export interface ReleaseEntry {
+  interface_id: number
+  interface_version_id: number
+  number: number
+}
+
+export interface ProjectRelease {
+  id: number
+  project_id: number
+  name: string
+  note: string
+  created_at: string
+  updated_at: string
+  entries: ReleaseEntry[]
 }
 
 export interface Service {

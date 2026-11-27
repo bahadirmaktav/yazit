@@ -1,9 +1,11 @@
 import { memo } from 'react'
 import { Handle, NodeProps, Position } from 'reactflow'
-import { Cpu } from 'lucide-react'
+import { AlertTriangle, Cpu } from 'lucide-react'
 
 export interface ComponentNodeData {
   label: string
+  /** Seçili proje sürümüyle uyuşmayan arayüzlerin açıklamaları */
+  warnings?: string[]
 }
 
 const hiddenHandle: React.CSSProperties = {
@@ -29,7 +31,7 @@ function ComponentNode({ data, selected }: NodeProps<ComponentNodeData>) {
       <Handle type="target" position={Position.Top}    style={hiddenHandle} />
       <div
         className={`
-          flex items-center gap-2.5 pl-2 pr-4 py-2 rounded-xl border bg-white min-w-[150px]
+          relative flex items-center gap-2.5 pl-2 pr-4 py-2 rounded-xl border bg-white min-w-[150px]
           transition-all select-none
           ${selected
             ? 'border-brand-focus ring-4 ring-brand-focus/15 shadow-[0_12px_30px_-14px_rgba(46,42,120,0.55)]'
@@ -40,6 +42,15 @@ function ComponentNode({ data, selected }: NodeProps<ComponentNodeData>) {
           <Cpu size={14} />
         </span>
         <span className="font-medium text-ink text-sm">{data.label}</span>
+        {data.warnings && data.warnings.length > 0 && (
+          <span
+            title={data.warnings.join('\n')}
+            className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-white
+                       flex items-center justify-center shadow ring-2 ring-white"
+          >
+            <AlertTriangle size={11} />
+          </span>
+        )}
       </div>
     </>
   )

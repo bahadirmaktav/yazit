@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import {
-  ArrowLeftRight, Braces, ChevronDown, ChevronRight, GitBranch, GripVertical, Layers,
+  ArrowLeftRight, Braces, ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, GripVertical, Layers,
   MousePointerClick, Pencil, Plus, Trash2, X,
 } from 'lucide-react'
 import {
@@ -12,6 +12,8 @@ import {
   SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import SaveVersionModal from '../versioning/SaveVersionModal'
+import { versionLabel } from '../../lib/versionStatus'
 import { messagesApi, parametersApi, servicesApi } from '../../api/client'
 import type { Component, Interface, Message, MessageDirection, Parameter, Service } from '../../api/types'
 import {
@@ -76,9 +78,11 @@ interface Props {
   components: Component[]
   customTypeNames: string[]
   onClose: () => void
+  /** Arayüz içeriği ya da versiyonu değişti (versiyon/taslak durumunu yenilemek için). */
+  onChanged: () => void
 }
 
-export default function RightPanel({ projectId, iface, components, customTypeNames, onClose }: Props) {
+export default function RightPanel({ projectId, iface, components, customTypeNames, onClose, onChanged }: Props) {
   const [services, setServices] = useState<Service[]>([])
   const [messages, setMessages] = useState<Record<number, Message[]>>({})
   const [parameters, setParameters] = useState<Record<number, Parameter[]>>({})
@@ -89,6 +93,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
   const [form, setForm] = useState<Form>(emptyForm)
   const [flash, setFlash] = useState('')
   const [editorKey, setEditorKey] = useState(0)
+  const [saveOpen, setSaveOpen] = useState(false)
 
   const compA = components.find((c) => c.id === iface.component_a_id)
   const compB = components.find((c) => c.id === iface.component_b_id)
@@ -200,6 +205,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
         closeEditor()
       }
       loadServices()
+      onChanged()
       return
     }
 
@@ -212,6 +218,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
         closeEditor()
       }
       loadMessages(editor.serviceId)
+      onChanged()
       return
     }
 
@@ -230,6 +237,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
       closeEditor()
     }
     loadParameters(editor.serviceId, editor.messageId)
+    onChanged()
   }
 
   const handleDelete = async () => {
@@ -249,6 +257,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
       closeEditor()
       loadParameters(editor.serviceId, editor.messageId)
     }
+    onChanged()
   }
 
   // --- Drag & drop -------------------------------------------------------------
@@ -271,6 +280,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
     setMessages((prev) => ({ ...prev, [serviceId]: next.map((m, i) => ({ ...m, order: i })) }))
     try {
       await messagesApi.reorder(projectId, iface.id, serviceId, next.map((m) => m.id))
+      onChanged()
     } catch {
       loadMessages(serviceId)
     }
@@ -308,10 +318,42 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
             <span className="px-2 py-0.5 rounded-md bg-white border border-brand/15 font-medium text-ink truncate">{compB?.name}</span>
           </div>
         </div>
-        <button onClick={onClose} title="Kapat" className={`${iconBtn} flex-shrink-0`}>
-          <X size={16} />
-        </button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <span
+            title={iface.latest_version === null
+              ? 'Henüz kaydedilmiş versiyon yok'
+              : iface.has_draft_changes
+              ? `v${iface.latest_version} sonrasında kaydedilmemiş değişiklikler var`
+              : `Güncel hal v${iface.latest_version} ile aynı`}
+            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono
+              ${iface.has_draft_changes
+                ? 'bg-amber-50 text-amber-700 border-amber-200/70'
+                : 'bg-white text-brand border-brand/15'}`}
+          >
+            {versionLabel(iface)}
+          </span>
+          <button
+            onClick={() => setSaveOpen(true)}
+            disabled={!iface.has_draft_changes}
+            title={iface.has_draft_changes ? 'Güncel hali yeni bir versiyon olarak dondur' : 'Kaydedilecek değişiklik yok'}
+            className="flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium
+                       bg-brand text-white hover:bg-brand-hover transition
+                       disabled:bg-white disabled:text-ink-mute disabled:border disabled:border-edge disabled:cursor-not-allowed"
+          >
+            <GitCommitHorizontal size={13} /> Versiyonu kaydet
+          </button>
+          <button onClick={onClose} title="Kapat" className={iconBtn}>
+            <X size={16} />
+          </button>
+        </div>
       </div>
+      <SaveVersionModal
+        open={saveOpen}
+        projectId={projectId}
+        iface={iface}
+        onClose={() => setSaveOpen(false)}
+        onSaved={onChanged}
+      />
 
       <div className="flex flex-1 min-h-0">
         {/* ── Tree ─────────────────────────────────────────────────────────── */}

@@ -8,9 +8,13 @@ interface Props {
   children: ReactNode
   /** `light` yeni YAZIT sayfaları için; editör hâlâ eski `dark` tonunu kullanıyor. */
   tone?: 'dark' | 'light'
+  /** Genişlik: md (varsayılan) | lg | xl */
+  size?: 'md' | 'lg' | 'xl'
 }
 
-export default function Modal({ open, onClose, title, children, tone = 'dark' }: Props) {
+const SIZE_CLS = { md: 'max-w-md', lg: 'max-w-xl', xl: 'max-w-3xl' } as const
+
+export default function Modal({ open, onClose, title, children, tone = 'dark', size = 'md' }: Props) {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -31,8 +35,8 @@ export default function Modal({ open, onClose, title, children, tone = 'dark' }:
     >
       <div
         className={light
-          ? 'bg-white border border-edge rounded-2xl p-6 w-full max-w-md shadow-[0_40px_100px_-30px_rgba(30,27,75,0.45)]'
-          : 'bg-surface-raised border border-surface-border rounded-xl p-6 w-full max-w-md shadow-xl'}
+          ? `bg-white border border-edge rounded-2xl p-6 w-full ${SIZE_CLS[size]} max-h-[90vh] overflow-y-auto shadow-[0_40px_100px_-30px_rgba(30,27,75,0.45)]`
+          : `bg-surface-raised border border-surface-border rounded-xl p-6 w-full ${SIZE_CLS[size]} shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">

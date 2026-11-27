@@ -1,7 +1,7 @@
 import axios from 'axios'
 import type {
-  Component, CustomType, GeneratedFile, Interface, Message,
-  Parameter, Project, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
+  Component, CustomType, GeneratedFile, Interface, InterfaceDraft, InterfaceVersion, Message,
+  Parameter, Project, ProjectRelease, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
 } from './types'
 
 const api = axios.create({ baseURL: '/api' })
@@ -180,4 +180,37 @@ export const codegenApi = {
   },
   preview: (projectId: number, componentId: number) =>
     api.get<{ files: GeneratedFile[] }>(`/projects/${projectId}/components/${componentId}/preview`),
+}
+
+// ---------------------------------------------------------------------------
+// Versiyonlama
+// ---------------------------------------------------------------------------
+export const versionsApi = {
+  list: (projectId: number, interfaceId: number) =>
+    api.get<InterfaceVersion[]>(`/projects/${projectId}/interfaces/${interfaceId}/versions/`),
+  draft: (projectId: number, interfaceId: number) =>
+    api.get<InterfaceDraft>(`/projects/${projectId}/interfaces/${interfaceId}/versions/draft`),
+  create: (projectId: number, interfaceId: number, data: { number?: number; note?: string }) =>
+    api.post<InterfaceVersion>(`/projects/${projectId}/interfaces/${interfaceId}/versions/`, data),
+}
+
+export const releasesApi = {
+  list: (projectId: number) =>
+    api.get<ProjectRelease[]>(`/projects/${projectId}/releases/`),
+  create: (projectId: number, data: { name: string; note?: string }) =>
+    api.post<ProjectRelease>(`/projects/${projectId}/releases/`, data),
+  update: (projectId: number, id: number, data: { name?: string; note?: string }) =>
+    api.patch<ProjectRelease>(`/projects/${projectId}/releases/${id}`, data),
+  delete: (projectId: number, id: number) =>
+    api.delete(`/projects/${projectId}/releases/${id}`),
+  setEntries: (projectId: number, id: number, entries: { interface_id: number; interface_version_id: number | null }[]) =>
+    api.put<ProjectRelease>(`/projects/${projectId}/releases/${id}/entries`, { entries }),
+}
+
+/** FastAPI hata gövdesinden kullanıcıya gösterilecek metni çıkarır. */
+export function apiErrorMessage(err: unknown, fallback = 'İşlem başarısız'): string {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object' && 'message' in detail) return String((detail as { message: unknown }).message)
+  return fallback
 }
