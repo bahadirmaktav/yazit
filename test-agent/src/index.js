@@ -1,14 +1,42 @@
-import { WebSocketServer } from 'ws'
+import { readFileSync } from 'node:fs'
 import net from 'node:net'
+
+import { WebSocketServer } from 'ws'
 
 const HOST = process.env.TEST_AGENT_HOST || '127.0.0.1'
 const PORT = Number(process.env.TEST_AGENT_PORT || 8787)
+const { version: VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+// Tarayıcıdan gelen bağlantılarda izin verilen kökenler. Varsayılan: localhost / 127.0.0.1 (her port).
+// Yazit başka bir adreste barındırılıyorsa: TEST_AGENT_ORIGINS=https://yazit.sirket.local (virgülle ayrılmış; * = hepsi)
+const EXTRA_ORIGINS = (process.env.TEST_AGENT_ORIGINS || '')
+  .split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 const STEP_TIMEOUT_MS = 7000
 // Arayüz handshake'i (üretilen servis kodundaki kHandshakeId ile aynı)
 const HANDSHAKE_ID = 0xff00
 const HANDSHAKE_TIMEOUT_MS = 2000
 
-const wss = new WebSocketServer({ host: HOST, port: PORT })
+/**
+ * Herhangi bir web sitesi tarayıcı üzerinden ws://127.0.0.1'e bağlanabilir; ajan TCP bağlantısı açıp port
+ * dinleyebildiği için yalnızca Yazit'in kökenine izin verilir. Origin göndermeyen (tarayıcı dışı) istemciler kabul.
+ */
+function isAllowedOrigin(origin) {
+  if (!origin) return true
+  if (EXTRA_ORIGINS.includes('*')) return true
+  const o = origin.replace(/\/+$/, '')
+  return LOCAL_ORIGIN.test(o) || EXTRA_ORIGINS.some((e) => e.toLowerCase() === o.toLowerCase())
+}
+
+const wss = new WebSocketServer({
+  host: HOST,
+  port: PORT,
+  verifyClient: ({ origin }) => {
+    if (isAllowedOrigin(origin)) return true
+    console.warn(`[yazit-test-agent] rejected connection from origin ${origin} ` +
+      '(add it to TEST_AGENT_ORIGINS if this is your Yazit address)')
+    return false
+  },
+})
 const runs = new Map()
 
 function nowIso() {
@@ -640,7 +668,7 @@ function handleCommand(ws, data) {
   }
 
   if (method === 'agent.hello') {
-    send(ws, { id, result: { name: 'idl-test-agent', version: '0.2.0', protocol: 1 } })
+    send(ws, { id, result: { name: 'yazit-test-agent', version: VERSION, protocol: 1 } })
     return
   }
 
@@ -718,7 +746,7 @@ wss.on('connection', (ws) => {
   send(ws, {
     event: 'agent.connected',
     ts: nowIso(),
-    payload: { message: 'connected to idl-test-agent' },
+    payload: { message: 'connected to yazit-test-agent' },
   })
 
   ws.on('message', (raw) => {
@@ -741,4 +769,4 @@ setInterval(() => {
   })
 }, 3000)
 
-console.log(`[idl-test-agent] listening on ws://${HOST}:${PORT}`)
+console.log(`[yazit-test-agent] ${VERSION} listening on ws://${HOST}:${PORT}`)
