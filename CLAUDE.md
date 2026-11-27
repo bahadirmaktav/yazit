@@ -112,7 +112,8 @@ User ↔ Project  (ProjectMembership: role VIEWER | EDITOR | OWNER)
 Tüm route'lar JWT Bearer token gerektirir (`/auth/login`, `/auth/register`, `/auth/config` ve `/health` hariç). URL yapısı (koleksiyon route'ları trailing slash'lı, ör. `POST /projects/`):
 ```
 /auth/...
-POST /auth/register                            ← {username, password} → {access_token}; 409 ad alınmış (büyük/küçük harf duyarsız), 403 kayıt kapalı
+POST /auth/register                            ← {username, password} → {access_token}; 409 ad alınmış (büyük/küçük harf duyarsız), 403 kayıt kapalı.
+                                                 Yeni kullanıcıya `app/samples/autonomous_robot.py` örnek projeyi kurar (v1'ler + "1.0.0" sürümü + senaryolar; ~16 mesaj ID'si harcar)
 GET /auth/config                               ← {registration_enabled} (YAZIT_ALLOW_REGISTRATION=0 kapatır; giriş sayfası kayıt bağlantısını buna göre gösterir)
 /auth/tokens/{id}                              ← kişisel erişim token'ları: GET liste, POST {name, read_only} (düz `token` yalnızca bu cevapta), DELETE iptal; yalnızca oturum JWT'siyle
 GET /users/?q=                                 ← üye seçici için aktif kullanıcı adı önerileri [{id, username}]

@@ -1,3 +1,4 @@
+import logging
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,9 +8,11 @@ from sqlalchemy.orm import Session
 from app.auth.jwt import authenticate_user, create_access_token, get_current_user, hash_password
 from app.database import get_db
 from app.models.models import User
+from app.samples.autonomous_robot import create_sample_project
 from app.schemas.schemas import AuthConfig, LoginRequest, RegisterRequest, TokenResponse, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+log = logging.getLogger(__name__)
 
 
 def registration_enabled() -> bool:
@@ -45,6 +48,13 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
 
     user = User(username=body.username, hashed_password=hash_password(body.password))
     db.add(user)
+    db.flush()
+    # Boş bir hesapla başlamasın: örnek proje. Kurulamazsa kayıt yine tamamlanır.
+    try:
+        with db.begin_nested():
+            create_sample_project(db, user)
+    except Exception:  # noqa: BLE001
+        log.exception("Örnek proje kurulamadı (kullanıcı %s)", user.username)
     db.commit()
     return TokenResponse(access_token=create_access_token({"sub": user.username}))
 
