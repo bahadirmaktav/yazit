@@ -1,4 +1,4 @@
-#include "idl/TcpClientChannel.hpp"
+#include "yazit/TcpClientChannel.hpp"
 #include "TcpFraming.hpp"
 
 #include <string>
@@ -13,7 +13,7 @@
 #  include <unistd.h>
 #endif
 
-namespace idl {
+namespace yazit {
 
 TcpClientChannel::TcpClientChannel(std::string host, uint16_t port)
     : host_(std::move(host))
@@ -180,4 +180,4 @@ void TcpClientChannel::workerLoop()
     }
 }
 
-} // namespace idl
+} // namespace yazit

@@ -6,8 +6,8 @@ Yazit (formerly IDL Studio): define component-to-component messaging interfaces 
 - `backend/`: FastAPI + SQLAlchemy + SQLite (`idl.db`) + Jinja2 codegen (`app/codegen/generator.py`).
 - `frontend/`: React 18 + Vite + TypeScript SPA; API calls go through the `/api` proxy.
 - `test-agent/`: local Node.js WebSocket runtime (`ws://127.0.0.1:8787`) used by the Test Tool page; keeps test execution off the backend.
-- `comm-lib/`: standalone C++17 static library `idl-comm` (TCP channels behind `IChannel`).
-- `example/`: generated code + `controller_app` linking `idl-comm`; the Robot side is simulated by the Test Tool (`example/test-scenarios/controller-motion.idltest.json`).
+- `comm-lib/`: standalone C++17 library: header-only `yazit-channel` (`yazit::IChannel`) + static `yazit-comm` (TCP channels). Generated code links only `yazit-channel`; another transport just implements `IChannel`.
+- `example/`: generated code + `controller_app` linking `yazit-comm`; the Robot side is simulated by the Test Tool (`example/test-scenarios/controller-motion.idltest.json`).
 - `demo/autonomous-robot/`: `seed.py` builds a sample project through the API and writes Test Tool scenarios with the real DB message IDs; `mock_robot.py` is a fake Robot TCP server to run them against. See its README.
 
 ## Commands you're likely to guess wrong
@@ -46,7 +46,7 @@ Yazit (formerly IDL Studio): define component-to-component messaging interfaces 
 - C++: build `comm-lib/`, and `example/` if the change affects generated code or the service layer.
 
 ## Integration facts that affect edits
-- `comm-lib/include/idl/IChannel.hpp`: handlers and reconnect interval must be set before `open()`; `close()` must not be called in `Idle`. Keep generated/example usage aligned.
+- `comm-lib/include/yazit/IChannel.hpp`: handlers and reconnect interval must be set before `open()`; `close()` must not be called in `Idle`. Keep generated/example usage aligned.
 - `frontend/src/api/client.ts` clears the token and redirects to `/login` on 401; keep the auth flow compatible.
 - The test agent re-implements wire framing and serialization in JS (`test-agent/src/index.js`); keep it in sync with `generator.py` and `Serializer.hpp` when the wire format changes.
 

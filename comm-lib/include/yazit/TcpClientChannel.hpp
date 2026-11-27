@@ -4,20 +4,20 @@
 #include "Platform.hpp"
 #include <atomic>
 #include <mutex>
+#include <string>
 #include <thread>
 
-namespace idl {
+namespace yazit {
 
-/// IChannel implementation that listens on a port and accepts one TCP client at a time.
-/// open() is non-blocking — accept() runs on a background thread.
-/// Usage is symmetric with TcpClientChannel.
-class TcpServerChannel : public IChannel {
+/// IChannel implementation that connects to a remote host:port as a TCP client.
+/// open() is non-blocking — connection happens on a background thread.
+class TcpClientChannel : public IChannel {
 public:
-    explicit TcpServerChannel(uint16_t port);
-    ~TcpServerChannel() override;
+    TcpClientChannel(std::string host, uint16_t port);
+    ~TcpClientChannel() override;
 
-    TcpServerChannel(const TcpServerChannel&) = delete;
-    TcpServerChannel& operator=(const TcpServerChannel&) = delete;
+    TcpClientChannel(const TcpClientChannel&) = delete;
+    TcpClientChannel& operator=(const TcpClientChannel&) = delete;
 
     void setMessageHandler(MessageHandler handler) override;
     void setStateHandler(StateHandler handler) override;
@@ -31,11 +31,12 @@ public:
 
 private:
     void workerLoop();
-    bool createListenSocket();
-    void recvLoop(SocketHandle clientSock);
+    SocketHandle tryConnect();
+    void recvLoop(SocketHandle sock);
     void setState(ChannelState s);
 
-    uint16_t port_;
+    std::string host_;
+    uint16_t    port_;
 
     std::atomic<ChannelState> state_{ChannelState::Idle};
     std::atomic<bool>         stopRequested_{false};
@@ -45,11 +46,10 @@ private:
     StateHandler   stateHandler_;
     std::mutex     handlerMu_;
 
-    SocketHandle listenSock_{kInvalidSocket};
-    SocketHandle clientSock_{kInvalidSocket};
+    SocketHandle connectedSock_{kInvalidSocket};
     std::mutex   sockMu_;
 
     std::thread workerThread_;
 };
 
-} // namespace idl
+} // namespace yazit

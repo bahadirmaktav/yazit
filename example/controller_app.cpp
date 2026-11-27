@@ -1,4 +1,4 @@
-#include <idl/TcpServerChannel.hpp>
+#include <yazit/TcpServerChannel.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -54,7 +54,7 @@ public:
 };
 
 int main() {
-    auto channel = std::make_shared<idl::TcpServerChannel>(9100);
+    auto channel = std::make_shared<yazit::TcpServerChannel>(9100);
     channel->setReconnectInterval(std::chrono::seconds(1));
 
     ControllerReceiver receiver;

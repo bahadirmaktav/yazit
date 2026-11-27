@@ -3,7 +3,7 @@
 // Internal — not part of the public API.
 // Shared TCP framing helpers used by TcpClientChannel and TcpServerChannel.
 
-#include "idl/Platform.hpp"
+#include "yazit/Platform.hpp"
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -26,7 +26,7 @@ inline const bool g_wsaInit = [] {
 }
 #endif
 
-namespace idl::detail {
+namespace yazit::detail {
 
 static constexpr size_t kHeaderSize = 6; // [type: 2B BE][size: 4B BE]
 
@@ -77,4 +77,4 @@ inline bool sendFrame(SocketHandle sock, uint16_t type,
 #endif
 }
 
-} // namespace idl::detail
+} // namespace yazit::detail

@@ -20,11 +20,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Parçalar:**
 
-1. **`comm-lib/`** — C++17 static library (`idl-comm`) — `IChannel` soyutlaması üzerinden TCP transport
+1. **`comm-lib/`** — C++17 kütüphane: header-only `yazit-channel` (`yazit::IChannel`) + static `yazit-comm` (TCP transport)
 2. **`backend/`** — FastAPI (Python) REST API + SQLite database + Jinja2-based C++ code generator
 3. **`frontend/`** — React + TypeScript SPA (Vite) with a React Flow canvas for visual interface definition, plus the Test Tool runner page
 4. **`test-agent/`** — Node.js yerel WebSocket servisi (`ws://127.0.0.1:8787`); test senaryolarını TCP üzerinden koşturur, backend'den bağımsızdır
-5. **`example/`** — üretilmiş kodu `idl-comm` ile linkleyen örnek C++ uygulaması (`controller_app`) + örnek test senaryosu
+5. **`example/`** — üretilmiş kodu `yazit-comm` ile linkleyen örnek C++ uygulaması (`controller_app`) + örnek test senaryosu
 6. **`demo/autonomous-robot/`** — API üzerinden örnek proje kuran `seed.py` (senaryo dosyasını DB'deki gerçek mesaj ID'leriyle üretir) + Test Tool için sahte Robot (`mock_robot.py`); ayrıntılar klasördeki README'de
 
 ## Commands
@@ -145,7 +145,7 @@ Her bileşen için ZIP üretir. Üretilen dosya seti:
 | `{A}_{B}_{Svc}.hpp/.cpp` | Somut servis sınıfı — `send*()` metodları + gelen mesaj dispatch'i |
 | `I{A}_{B}_{Svc}Sender.hpp` | Outgoing mesajlar için pure virtual interface (mock testleri için) |
 | `I{A}_{B}_{Svc}Receiver.hpp` | Incoming mesajlar için pure virtual handler interface |
-| `CMakeLists.txt` | `IDL_COMM_DIR` değişkeni üzerinden `add_subdirectory` ile comm-lib'i alır |
+| `CMakeLists.txt` | `YAZIT_COMM_DIR` değişkeni üzerinden `add_subdirectory` ile comm-lib'i alır; `_iface` yalnızca `yazit-channel`'a, `_example` ayrıca `yazit-comm`'a linklenir |
 | `example.cpp` | Kanal kurulumu için iskelet kod |
 
 Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `IChannel::setMessageHandler` çağırır. Receiver referansı constructor'a geçirilir, gelen mesajlar `handleRawMessage_` üzerinden dispatch edilir.
@@ -159,10 +159,12 @@ Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` 
 ### comm-lib — IChannel Mimarisi
 
 ```
-IChannel  (include/idl/IChannel.hpp)
+IChannel  (include/yazit/IChannel.hpp, namespace yazit, target yazit-channel)
  ├── TcpClientChannel  — host:port'a bağlanan TCP client
  └── TcpServerChannel  — port dinleyip tek client kabul eden TCP server
 ```
+
+Üretilen servis kodu yalnızca `IChannel`'a bağlıdır; başka bir haberleşme kütüphanesi kullanmak için `yazit::IChannel`'ı implemente eden bir adaptör yazmak ve yalnızca `yazit-channel`'a linklemek yeterli (framing'i karşı tarafla uyumlu tutmak adaptörün işi).
 
 Her iki implementation simetrik API sunar:
 ```cpp

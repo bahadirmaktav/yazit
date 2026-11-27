@@ -403,7 +403,7 @@ _SERVICE_HPP = """\
 
 #include "I{{ class_name }}Sender.hpp"
 #include "I{{ class_name }}Receiver.hpp"
-#include <idl/IChannel.hpp>
+#include <yazit/IChannel.hpp>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -413,7 +413,7 @@ _SERVICE_HPP = """\
 
 class {{ class_name }} : public I{{ class_name }}Sender {
 public:
-    {{ class_name }}(std::shared_ptr<idl::IChannel> channel,
+    {{ class_name }}(std::shared_ptr<yazit::IChannel> channel,
                      I{{ class_name }}Receiver& receiver);
 
     // Outgoing messages — call these to send data to the remote side
@@ -424,7 +424,7 @@ public:
 private:
     void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
 
-    std::shared_ptr<idl::IChannel> channel_;
+    std::shared_ptr<yazit::IChannel> channel_;
     I{{ class_name }}Receiver& receiver_;
 
     // Message type identifiers used in the framing header
@@ -557,7 +557,7 @@ _SERVICE_CPP = """\
 // ---------------------------------------------------------------------------
 
 {{ class_name }}::{{ class_name }}(
-    std::shared_ptr<idl::IChannel> channel,
+    std::shared_ptr<yazit::IChannel> channel,
     I{{ class_name }}Receiver& receiver)
     : channel_(std::move(channel))
     , receiver_(receiver)
@@ -628,12 +628,15 @@ project({{ component_name }}_generated VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# idl-comm kütüphanesinin yolunu ayarla
-if(NOT DEFINED IDL_COMM_DIR)
-    set(IDL_COMM_DIR "" CACHE PATH "Path to idl comm-lib root")
+# Yazit comm-lib root. It provides two targets:
+#   yazit-channel : header-only yazit::IChannel interface (all the generated code needs)
+#   yazit-comm    : bundled TCP implementation (TcpClientChannel / TcpServerChannel)
+# To use another transport, implement yazit::IChannel and link only {{ component_name }}_iface.
+if(NOT DEFINED YAZIT_COMM_DIR)
+    set(YAZIT_COMM_DIR "" CACHE PATH "Path to yazit comm-lib root")
 endif()
 
-add_subdirectory(${IDL_COMM_DIR} idl-comm-build)
+add_subdirectory(${YAZIT_COMM_DIR} yazit-comm-build)
 
 add_library({{ component_name }}_iface STATIC
     {% for svc in services %}
@@ -645,11 +648,11 @@ target_include_directories({{ component_name }}_iface PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-target_link_libraries({{ component_name }}_iface PUBLIC idl-comm)
+target_link_libraries({{ component_name }}_iface PUBLIC yazit-channel)
 
-# Örnek uygulama
+# Example app (uses the bundled TCP channels)
 add_executable({{ component_name }}_example example.cpp)
-target_link_libraries({{ component_name }}_example PRIVATE {{ component_name }}_iface)
+target_link_libraries({{ component_name }}_example PRIVATE {{ component_name }}_iface yazit-comm)
 """
 
 # ---------------------------------------------------------------------------
@@ -673,8 +676,8 @@ _EXAMPLE_CPP = """\
 {% endfor %}
 // ---
 
-#include <idl/TcpClientChannel.hpp>
-#include <idl/TcpServerChannel.hpp>
+#include <yazit/TcpClientChannel.hpp>
+#include <yazit/TcpServerChannel.hpp>
 {% for svc in services %}
 #include "{{ svc.class_name }}.hpp"
 {% endfor %}
@@ -700,13 +703,16 @@ int main()
 {
     // TODO: replace with your actual channel setup.
     // Client side example:
-    //   auto channel = std::make_shared<idl::TcpClientChannel>("127.0.0.1", PORT);
+    //   auto channel = std::make_shared<yazit::TcpClientChannel>("127.0.0.1", PORT);
     //   channel->setReconnectInterval(std::chrono::seconds(2));
     //
     // Server side example:
-    //   auto channel = std::make_shared<idl::TcpServerChannel>(PORT);
+    //   auto channel = std::make_shared<yazit::TcpServerChannel>(PORT);
 
-    std::shared_ptr<idl::IChannel> channel; // replace with TcpClientChannel or TcpServerChannel
+    //
+    // Or use your own transport: any class implementing yazit::IChannel works.
+
+    std::shared_ptr<yazit::IChannel> channel; // replace with TcpClientChannel, TcpServerChannel or your own IChannel
 
     {% for svc in services %}
     My{{ svc.class_name }}Receiver receiver_{{ loop.index }};

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <idl/IChannel.hpp>
+#include <yazit/IChannel.hpp>
 
 #include <memory>
 #include <vector>
@@ -10,7 +10,7 @@
 
 class Controller_Robot_Motion : public IController_Robot_MotionSender {
 public:
-    Controller_Robot_Motion(std::shared_ptr<idl::IChannel> channel, IController_Robot_MotionReceiver& receiver);
+    Controller_Robot_Motion(std::shared_ptr<yazit::IChannel> channel, IController_Robot_MotionReceiver& receiver);
 
     void sendSetVelocity(float vx, float vy) override;
     void sendSetDriveMode(const DriveMode& mode) override;
@@ -20,7 +20,7 @@ public:
 private:
     void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
 
-    std::shared_ptr<idl::IChannel> channel_;
+    std::shared_ptr<yazit::IChannel> channel_;
     IController_Robot_MotionReceiver& receiver_;
 
     static constexpr uint16_t kSetVelocityId = 1;

@@ -5,13 +5,21 @@
 #include <functional>
 #include <vector>
 
-namespace idl {
+namespace yazit {
 
 enum class ChannelState { Idle, Connecting, Connected, Disconnected };
 
 /// Transport-agnostic communication channel interface.
 /// Generated service code programs against this interface exclusively.
-/// Implementations: TcpClientChannel, TcpServerChannel.
+/// Bundled implementations: TcpClientChannel, TcpServerChannel (target yazit-comm).
+///
+/// To use another transport library, implement this interface and link only the
+/// header-only yazit-channel target. A replacement must:
+///   - deliver each received message as (msg_type, payload) through the message handler,
+///     possibly from its own worker thread;
+///   - make send() safe to call concurrently with the receive path;
+///   - own the framing: both peers must agree on it. The bundled TCP channels (and the
+///     Yazit test agent) use [msg_type u16 BE][payload_size u32 BE][payload].
 class IChannel {
 public:
     using MessageHandler = std::function<void(uint16_t, const std::vector<uint8_t>&)>;
@@ -45,4 +53,4 @@ public:
     virtual bool send(uint16_t type, const std::vector<uint8_t>& payload) = 0;
 };
 
-} // namespace idl
+} // namespace yazit

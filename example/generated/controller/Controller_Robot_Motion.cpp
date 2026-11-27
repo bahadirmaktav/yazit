@@ -3,7 +3,7 @@
 #include "Serializer.hpp"
 
 Controller_Robot_Motion::Controller_Robot_Motion(
-    std::shared_ptr<idl::IChannel> channel,
+    std::shared_ptr<yazit::IChannel> channel,
     IController_Robot_MotionReceiver& receiver)
     : channel_(std::move(channel)), receiver_(receiver)
 {
