@@ -3,18 +3,7 @@
 
 #include <iostream>
 #include <stdexcept>
-
-// Interface Motion, unsaved changes (version 0)
-const ContractInfo Controller_Robot_Motion::kContract = {
-    "Motion",
-    0u,
-    {{
-        0xb9, 0x27, 0x27, 0x20, 0x48, 0xd6, 0x73, 0x5c,
-        0xfe, 0xb5, 0x5f, 0xa8, 0xc4, 0x76, 0x14, 0x8e,
-        0x9b, 0x3a, 0x75, 0x4e, 0xec, 0x0b, 0x06, 0x5e,
-        0x21, 0xe1, 0xac, 0x8a, 0xe5, 0x71, 0x48, 0xe9
-    }},
-};
+#include <string>
 
 // ---------------------------------------------------------------------------
 
@@ -28,14 +17,18 @@ Controller_Robot_Motion::Controller_Robot_Motion(
         [this](uint16_t t, const std::vector<uint8_t>& d) {
             handleRawMessage_(t, d);
         });
+    channel_->setConnectedHandler([this] {
+        peerCompatible_ = false;
+        sendHandshake_();
+    });
 }
 
 // --- Outgoing messages ---
 
 void Controller_Robot_Motion::sendSetVelocity(float vx, float vy)
 {
-    if (!canExchange_())
-        return;  // Strict policy: peer contract not verified yet
+    if (!peerCompatible_)
+        return;  // interface handshake has not matched
     std::vector<uint8_t> payload;
     write_be(payload, vx);
     write_be(payload, vy);
@@ -44,8 +37,8 @@ void Controller_Robot_Motion::sendSetVelocity(float vx, float vy)
 
 void Controller_Robot_Motion::sendSetDriveMode(const DriveMode& mode)
 {
-    if (!canExchange_())
-        return;  // Strict policy: peer contract not verified yet
+    if (!peerCompatible_)
+        return;  // interface handshake has not matched
     std::vector<uint8_t> payload;
     write_be(payload, static_cast<uint8_t>(mode));
     channel_->send(kSetDriveModeId, payload);
@@ -53,70 +46,72 @@ void Controller_Robot_Motion::sendSetDriveMode(const DriveMode& mode)
 
 void Controller_Robot_Motion::sendStop()
 {
-    if (!canExchange_())
-        return;  // Strict policy: peer contract not verified yet
+    if (!peerCompatible_)
+        return;  // interface handshake has not matched
     std::vector<uint8_t> payload;
     channel_->send(kStopId, payload);
 }
 
 void Controller_Robot_Motion::sendSetWaypoints(const std::vector<float>& waypoints)
 {
-    if (!canExchange_())
-        return;  // Strict policy: peer contract not verified yet
+    if (!peerCompatible_)
+        return;  // interface handshake has not matched
     std::vector<uint8_t> payload;
     write_be(payload, static_cast<uint32_t>(waypoints.size()));
     for (const auto& _e : waypoints) write_be(payload, _e);
     channel_->send(kSetWaypointsId, payload);
 }
 
-// --- Interface contract check ---
+// --- Interface handshake ---
 
-void Controller_Robot_Motion::setContractPolicy(ContractPolicy policy)
+void Controller_Robot_Motion::sendHandshake_()
 {
-    contractPolicy_ = policy;
+    std::vector<uint8_t> payload;
+    write_be(payload, kInterfaceId);
+    write_be(payload, kLocalComponentId);
+    write_be(payload, kInterfaceVersion);
+    write_be(payload, kContractHash);
+    channel_->send(kHandshakeId, payload);
 }
 
-void Controller_Robot_Motion::setContractHandler(ContractHandler handler)
+void Controller_Robot_Motion::handleHandshake_(const std::vector<uint8_t>& data)
 {
-    contractHandler_ = std::move(handler);
-}
-
-void Controller_Robot_Motion::announceContract()
-{
-    contractStatus_ = ContractStatus::Unknown;
-    channel_->send(kContractHelloId, encode_contract_hello(kContract, false));
-}
-
-bool Controller_Robot_Motion::canExchange_() const
-{
-    return contractPolicy_ == ContractPolicy::Permissive
-        || contractStatus_.load() == ContractStatus::Matched;
-}
-
-void Controller_Robot_Motion::handleContractHello_(const std::vector<uint8_t>& data)
-{
-    ContractInfo peer;
-    bool reply = false;
+    uint32_t interface_id = 0;
+    uint32_t sender_id = 0;
+    uint32_t version = 0;
+    uint64_t contract_hash = 0;
     try {
-        peer = decode_contract_hello(data, reply);
+        size_t _off = 0;
+        interface_id = read_be<uint32_t>(data, _off);
+        sender_id = read_be<uint32_t>(data, _off);
+        version = read_be<uint32_t>(data, _off);
+        contract_hash = read_be<uint64_t>(data, _off);
     } catch (const DecodeError&) {
-        return;  // malformed hello: ignore
-    }
-    if (!reply)
-        channel_->send(kContractHelloId, encode_contract_hello(kContract, true));
-
-    const ContractStatus status = (peer.hash == kContract.hash)
-        ? ContractStatus::Matched : ContractStatus::Mismatched;
-    // Both sides announcing produces two hellos; report only when the result changes.
-    if (contractStatus_.exchange(status) == status)
+        peerCompatible_ = false;
+        std::cerr << "[Controller_Robot_Motion] handshake failed: malformed message - messages blocked\n";
         return;
+    }
 
-    if (contractHandler_) {
-        contractHandler_(status, peer);
-    } else if (status == ContractStatus::Mismatched) {
-        std::cerr << "[Controller_Robot_Motion] contract mismatch: local " << describe_contract(kContract)
-                  << ", peer " << describe_contract(peer)
-                  << (contractPolicy_ == ContractPolicy::Strict ? " - messages blocked" : "") << "\n";
+    auto ver = [](uint32_t v) { return v ? "v" + std::to_string(v) : std::string("unsaved"); };
+    std::string problem;
+    if (interface_id != kInterfaceId) {
+        problem = "wrong interface: expected " + std::string(kInterfaceName) + "(" + std::to_string(kInterfaceId)
+                + "), got interface " + std::to_string(interface_id);
+    } else if (sender_id != kRemoteComponentId) {
+        problem = "wrong component: expected " + std::string(kRemoteComponentName) + "(" + std::to_string(kRemoteComponentId)
+                + "), got component " + std::to_string(sender_id);
+    } else if (version != kInterfaceVersion) {
+        problem = "version mismatch: local " + ver(kInterfaceVersion) + ", peer " + ver(version);
+    } else if (contract_hash != kContractHash) {
+        problem = "same version (" + ver(version) + "), different contract - generated from unsaved changes?";
+    }
+
+    if (problem.empty()) {
+        peerCompatible_ = true;
+        std::cout << "[Controller_Robot_Motion] handshake ok: " << kInterfaceName << " " << ver(kInterfaceVersion) << "\n";
+    } else {
+        peerCompatible_ = false;
+        std::cerr << "[Controller_Robot_Motion] handshake failed: " << problem << " - messages blocked\n";
     }
 }
 
@@ -124,12 +119,12 @@ void Controller_Robot_Motion::handleContractHello_(const std::vector<uint8_t>& d
 
 void Controller_Robot_Motion::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
-    if (msg_type == kContractHelloId) {
-        handleContractHello_(data);
+    if (msg_type == kHandshakeId) {
+        handleHandshake_(data);
         return;
     }
-    if (!canExchange_())
-        return;  // Strict policy: peer contract not verified yet
+    if (!peerCompatible_)
+        return;  // interface handshake has not matched
 
     try {
         switch (msg_type) {

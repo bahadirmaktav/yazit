@@ -5,7 +5,6 @@
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
-#include <string>
 
 #include "generated/controller/Controller_Robot_Motion.hpp"
 
@@ -54,9 +53,7 @@ public:
     }
 };
 
-int main(int argc, char** argv) {
-    const bool permissive = argc > 1 && std::string(argv[1]) == "--permissive";
-
+int main() {
     auto channel = std::make_shared<yazit::TcpServerChannel>(9100);
     channel->setReconnectInterval(std::chrono::seconds(1));
 
@@ -64,19 +61,8 @@ int main(int argc, char** argv) {
     Controller_Robot_Motion svc(channel, receiver);
     receiver.svc = &svc;
 
-    // Interface contract check: announce ours on every connect, report the peer's.
-    if (permissive)
-        svc.setContractPolicy(ContractPolicy::Permissive);
-    svc.setContractHandler([](ContractStatus status, const ContractInfo& peer) {
-        std::cout << "[Controller] contract "
-                  << (status == ContractStatus::Matched ? "matched: " : "MISMATCH: ")
-                  << "local " << describe_contract(Controller_Robot_Motion::kContract)
-                  << ", peer " << describe_contract(peer) << std::endl;
-    });
-    channel->setStateHandler([&svc](yazit::ChannelState state) {
-        if (state == yazit::ChannelState::Connected)
-            svc.announceContract();
-    });
+    // The service sends its interface handshake on connect and exchanges data only
+    // after the peer's handshake matched (see the log line it prints).
 
     channel->open();
     std::cout << "[Controller] Waiting for first incoming message...\n";
