@@ -436,8 +436,8 @@ public:
     // contract matches. Permissive: only report a mismatch. Set before channel->open().
     void setContractPolicy(ContractPolicy policy);
 
-    // Called from the receive thread with the result of each check. Without a handler a
-    // mismatch is written to std::cerr. Set before channel->open().
+    // Called from the receive thread when the check result changes. Without a handler
+    // a mismatch is written to std::cerr. Set before channel->open().
     void setContractHandler(ContractHandler handler);
 
     // Call every time the channel connects: resets the status and sends our contract.
@@ -743,7 +743,9 @@ void {{ class_name }}::handleContractHello_(const std::vector<uint8_t>& data)
 
     const ContractStatus status = (peer.hash == kContract.hash)
         ? ContractStatus::Matched : ContractStatus::Mismatched;
-    contractStatus_ = status;
+    // Both sides announcing produces two hellos; report only when the result changes.
+    if (contractStatus_.exchange(status) == status)
+        return;
 
     if (contractHandler_) {
         contractHandler_(status, peer);
