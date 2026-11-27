@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Link2, Lock, Pencil,
+  ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Cpu, Download, Eye, EyeOff, FlaskConical, GripVertical, Library, Link2, Lock, Pencil,
   Play, Plus, RotateCcw, Square, Trash2, Unlink, Upload, Workflow, X,
 } from 'lucide-react'
 import {
@@ -257,8 +257,13 @@ export default function TestToolRunnerPage() {
   // Karta bağlı sistem senaryolarının açık/kapalı durumu kart bazında (paylaşılan senaryoyu etkilemez)
   const [linkedCollapsed, setLinkedCollapsed] = useState<Record<string, boolean>>({})
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [systemPanelOpen, setSystemPanelOpen] = useState(false)
-  const [linkSystemModal, setLinkSystemModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string }>({ open: false, componentId: null, scenarioId: '' })
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  // Senaryo kütüphanesi (çekmece) görünüm durumu — kaydedilmez
+  const [libFilter, setLibFilter] = useState<'all' | 'system' | 'component'>('all')
+  const [libQuery, setLibQuery] = useState('')
+  const [libGroupClosed, setLibGroupClosed] = useState<Record<number, boolean>>({})
+  const [libCollapsed, setLibCollapsed] = useState<Record<string, boolean>>({})
+  const [linkModal, setLinkModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string }>({ open: false, componentId: null, scenarioId: '' })
   const savedSnapshots = useRef<Record<string, string>>({})
   const [addStepModal, setAddStepModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string | null }>({ open: false, componentId: null, scenarioId: null })
   const [editScenarioModal, setEditScenarioModal] = useState<{ open: boolean; componentId: number | null; scenarioId: string | null; name: string }>({ open: false, componentId: null, scenarioId: null, name: '' })
@@ -357,13 +362,13 @@ export default function TestToolRunnerPage() {
 
   // Esc sistem senaryoları çekmecesini kapatır (açık bir modal varsa önce o kapanır)
   useEffect(() => {
-    if (!systemPanelOpen) return
+    if (!libraryOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setSystemPanelOpen(false)
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setLibraryOpen(false)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [systemPanelOpen])
+  }, [libraryOpen])
 
   // Otomatik kayıt: içeriği (ad + adımlar) son kaydedilenden farklı senaryolar debounce ile PATCH'lenir
   useEffect(() => {
@@ -590,6 +595,7 @@ export default function TestToolRunnerPage() {
   }
 
   const systemScenarios = scenariosByComponent[SYSTEM_OWNER] ?? []
+  const totalScenarios = Object.values(scenariosByComponent).reduce((n, list) => n + list.length, 0)
   const componentName = (id: number) => componentById[id]?.name ?? `#${id}`
   const systemLabel = (m: SystemMessageMeta) => `${m.serviceName}: ${componentName(m.senderId)} → ${componentName(m.receiverId)} · ${m.messageName}`
   const systemMessages = Object.values(systemMeta)
@@ -631,7 +637,7 @@ export default function TestToolRunnerPage() {
   }
 
   const addScenario = async (owner: number) => {
-    const count = owner === SYSTEM_OWNER ? systemScenarios.length : cardScenarios(owner).length
+    const count = (scenariosByComponent[owner] ?? []).length
     try {
       await createScenarios(owner, [{ name: `${owner === SYSTEM_OWNER ? 'Sistem senaryosu' : 'Senaryo'} ${count + 1}`, steps: [] }])
     } catch {
@@ -639,58 +645,61 @@ export default function TestToolRunnerPage() {
     }
   }
 
-  /** Sistem panelinden: sistem senaryosunu tamamen siler (bağlı olduğu kartlardan da kalkar). */
-  const deleteSystemScenario = async (scenarioId: string) => {
-    const sc = systemScenarios.find((s) => s.id === scenarioId)
+  /** Kütüphaneden: senaryoyu tamamen siler (eklendiği kartlardan da kalkar). */
+  const deleteScenario = async (owner: number, scenarioId: string) => {
+    const sc = (scenariosByComponent[owner] ?? []).find((x) => x.id === scenarioId)
     if (!sc) return
     const linkedCount = Object.values(entriesByComponent).flat().filter((e) => e.scenario_id === sc.dbId).length
     const note = linkedCount > 0 ? ` ${linkedCount} bileşen kartından da kaldırılacak.` : ''
     if (!window.confirm(`"${sc.name}" silinsin mi?${note}`)) return
     try {
       await scenariosApi.delete(pid, sc.dbId)
-      setScenariosByComponent((prev) => ({ ...prev, [SYSTEM_OWNER]: (prev[SYSTEM_OWNER] ?? []).filter((s) => s.id !== scenarioId) }))
+      setScenariosByComponent((prev) => ({ ...prev, [owner]: (prev[owner] ?? []).filter((x) => x.id !== scenarioId) }))
       setEntriesByComponent((prev) => Object.fromEntries(Object.entries(prev).map(([k, list]) => [k, list.filter((e) => e.scenario_id !== sc.dbId)])))
     } catch {
       window.alert('Senaryo silinemedi.')
     }
   }
 
-  /** Karttan: bileşen senaryosunu siler ya da sistem senaryosunun bağlantısını kaldırır. */
-  const removeScenario = async (componentId: number, scenarioId: string) => {
-    if (componentId === SYSTEM_OWNER) {
-      await deleteSystemScenario(scenarioId)
-      return
-    }
+  /** Karttan: yalnızca bağlantıyı kaldırır, senaryo kütüphanede kalır. */
+  const unlinkScenario = async (componentId: number, scenarioId: string) => {
     const item = cardScenarios(componentId).find((x) => x.scenario.id === scenarioId)
     if (!item) return
-    if (!item.system && !window.confirm(`"${item.scenario.name}" silinsin mi?`)) return
     try {
       await scenarioEntriesApi.remove(pid, componentId, item.entry.id)
-      if (!item.system) {
-        setScenariosByComponent((prev) => ({ ...prev, [componentId]: (prev[componentId] ?? []).filter((s) => s.id !== scenarioId) }))
-      }
       setEntriesByComponent((prev) => ({ ...prev, [componentId]: (prev[componentId] ?? []).filter((e) => e.id !== item.entry.id) }))
     } catch {
-      window.alert(item.system ? 'Bağlantı kaldırılamadı.' : 'Senaryo silinemedi.')
+      window.alert('Senaryo karttan kaldırılamadı.')
     }
   }
 
-  const openLinkSystem = (componentId: number) => {
+  /** Karta eklenebilecek senaryolar: bağlı olmayan sistem senaryoları + bileşenin bağlı olmayan kendi senaryoları. */
+  const linkableScenarios = (componentId: number) => {
     const linked = new Set((entriesByComponent[componentId] ?? []).map((e) => e.scenario_id))
-    const first = systemScenarios.find((s) => !linked.has(s.dbId))
-    setLinkSystemModal({ open: true, componentId, scenarioId: first ? first.id : '' })
+    return {
+      system: systemScenarios.filter((x) => !linked.has(x.dbId)),
+      own: (scenariosByComponent[componentId] ?? []).filter((x) => !linked.has(x.dbId)),
+    }
   }
 
-  const linkSystemScenario = async () => {
-    const { componentId, scenarioId } = linkSystemModal
-    const sc = systemScenarios.find((s) => s.id === scenarioId)
-    if (!componentId || !sc) return
+  const openLinkScenario = (componentId: number) => {
+    const { system, own } = linkableScenarios(componentId)
+    const first = own[0] ?? system[0]
+    setLinkModal({ open: true, componentId, scenarioId: first ? first.id : '' })
+  }
+
+  const linkScenario = async () => {
+    const { componentId, scenarioId } = linkModal
+    if (componentId === null) return
+    const { system, own } = linkableScenarios(componentId)
+    const sc = [...own, ...system].find((x) => x.id === scenarioId)
+    if (!sc) return
     try {
       await scenarioEntriesApi.link(pid, componentId, sc.dbId)
       await refreshEntries(componentId)
-      setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })
+      setLinkModal({ open: false, componentId: null, scenarioId: '' })
     } catch {
-      window.alert('Sistem senaryosu eklenemedi.')
+      window.alert('Senaryo karta eklenemedi.')
     }
   }
 
@@ -1184,17 +1193,22 @@ export default function TestToolRunnerPage() {
     const skippedCount = readOnly ? planned.length - runnableCount : 0
     const skippedShown = showSkipped[runKey] ?? false
     const visible = planned.filter((x) => !readOnly || x.projected?.runnable || skippedShown)
-    const collapsed = readOnly ? linkedCollapsed[runKey] ?? false : s.collapsed
-    const onToggleCollapse = () => (readOnly
-      ? setLinkedCollapsed((prev) => ({ ...prev, [runKey]: !collapsed }))
-      : toggleScenario(owner, s.id))
+    const inLibrary = cardId === null
+    // Kütüphanede senaryolar varsayılan kapalı; kartta bağlı sistem senaryosu kart bazında açılıp kapanır
+    const collapsed = inLibrary ? libCollapsed[s.id] ?? true : readOnly ? linkedCollapsed[runKey] ?? false : s.collapsed
+    const onToggleCollapse = () => (inLibrary
+      ? setLibCollapsed((prev) => ({ ...prev, [s.id]: !collapsed }))
+      : readOnly
+        ? setLinkedCollapsed((prev) => ({ ...prev, [runKey]: !collapsed }))
+        : toggleScenario(owner, s.id))
+    const onCardCount = inLibrary ? Object.values(entriesByComponent).flat().filter((e) => e.scenario_id === s.dbId).length : 0
     return (
       <div key={s.id} className={`rounded-lg border bg-white ${running ? 'border-emerald-400/60 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]' : 'border-edge'}`}>
         <div className={`group px-2.5 h-10 flex items-center justify-between gap-2 bg-canvas/60 rounded-t-lg ${collapsed ? 'rounded-b-lg' : 'border-b border-edge'}`}>
           <button onClick={onToggleCollapse} className="flex items-center gap-1.5 min-w-0">
             {collapsed ? <ChevronRight size={13} className="text-ink-mute" /> : <ChevronDown size={13} className="text-ink-mute" />}
             {readOnly && (
-              <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border bg-violet-50 text-violet-700 border-violet-200" title="Sistem senaryosu — Sistem senaryoları panelinden düzenlenir">
+              <span className="flex-shrink-0 inline-flex items-center gap-1 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border bg-violet-50 text-violet-700 border-violet-200" title="Sistem senaryosu — Senaryolar panelinden düzenlenir">
                 <Workflow size={10} /> Sistem
               </span>
             )}
@@ -1202,6 +1216,14 @@ export default function TestToolRunnerPage() {
             <span className="text-[11px] text-ink-mute flex-shrink-0">
               {readOnly ? `${runnableCount}/${s.steps.length} adım` : `${s.steps.length} adım`}
             </span>
+            {inLibrary && (
+              <span
+                className={`flex-shrink-0 text-[10px] font-medium px-1.5 py-px rounded border ${onCardCount > 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-edge bg-white text-ink-mute'}`}
+                title={onCardCount > 0 ? `${onCardCount} bileşen kartına ekli` : 'Hiçbir karta ekli değil'}
+              >
+                {onCardCount > 0 ? (system ? `${onCardCount} kartta` : 'Kartta') : 'Kartta değil'}
+              </span>
+            )}
           </button>
           <div className="flex items-center gap-1 flex-shrink-0">
             {readOnly && skippedCount > 0 && (
@@ -1216,10 +1238,10 @@ export default function TestToolRunnerPage() {
             {!readOnly && (
               <button onClick={() => setEditScenarioModal({ open: true, componentId: owner, scenarioId: s.id, name: s.name })} className={iconBtn} title="Senaryoyu düzenle"><Pencil size={13} /></button>
             )}
-            {readOnly ? (
-              <button onClick={() => void removeScenario(cardId!, s.id)} className={iconBtnDanger} title="Karttan kaldır (sistem senaryosu silinmez)"><Unlink size={13} /></button>
+            {inLibrary ? (
+              <button onClick={() => void deleteScenario(owner, s.id)} className={iconBtnDanger} title="Senaryoyu sil"><Trash2 size={13} /></button>
             ) : (
-              <button onClick={() => void removeScenario(cardId ?? owner, s.id)} className={iconBtnDanger} title="Senaryoyu sil"><Trash2 size={13} /></button>
+              <button onClick={() => void unlinkScenario(cardId, s.id)} className={iconBtnDanger} title="Karttan kaldır (senaryo kütüphanede kalır)"><Unlink size={13} /></button>
             )}
             {cardId !== null && (
               <>
@@ -1387,13 +1409,13 @@ export default function TestToolRunnerPage() {
         <div className="relative ml-auto flex items-center gap-2">
           {/* Sistem senaryoları */}
           <button
-            onClick={() => setSystemPanelOpen((prev) => !prev)}
-            className={`${headBtn} ${systemPanelOpen ? 'bg-white/[0.2]' : ''}`}
-            title="Tüm bileşenler arası mesaj akışı senaryoları"
+            onClick={() => setLibraryOpen((prev) => !prev)}
+            className={`${headBtn} ${libraryOpen ? 'bg-white/[0.2]' : ''}`}
+            title="Tüm sistem ve bileşen senaryoları"
           >
-            <Workflow size={14} className="text-white/70" />
-            <span className="font-medium">Sistem senaryoları</span>
-            <span className="px-1.5 rounded-md bg-white/15 text-[11px] font-semibold">{systemScenarios.length}</span>
+            <Library size={14} className="text-white/70" />
+            <span className="font-medium">Senaryolar</span>
+            <span className="px-1.5 rounded-md bg-white/15 text-[11px] font-semibold">{totalScenarios}</span>
           </button>
 
           {/* Aktif bileşenler */}
@@ -1640,67 +1662,35 @@ export default function TestToolRunnerPage() {
                     <div className="flex-1 min-h-0 flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className={sectionLabel}>Senaryolar <span className="font-medium">· {scenarios.length}</span></p>
-                        <div className="flex items-center gap-1">
-                          {importedFileByComponent[component.id] && (
-                            <span className="text-[11px] text-ink-mute font-mono truncate max-w-[10rem] mr-1" title={importedFileByComponent[component.id]}>
-                              {importedFileByComponent[component.id]}
-                            </span>
-                          )}
-                          <button
-                            onClick={() => document.getElementById(`scenario-import-${component.id}`)?.click()}
-                            className={toolBtn}
-                            title="Senaryoları içe aktar"
-                          >
-                            <Upload size={13} />
-                          </button>
-                          <input
-                            id={`scenario-import-${component.id}`}
-                            type="file"
-                            accept=".json,.idltest.json"
-                            className="hidden"
-                            onChange={(e) => {
-                              void importScenarios(component, e.target.files?.[0] ?? null)
-                              e.currentTarget.value = ''
-                            }}
-                          />
-                          <button
-                            onClick={() => exportScenarios(component)}
-                            disabled={(scenariosByComponent[component.id] ?? []).length === 0}
-                            className={toolBtn}
-                            title="Bileşen senaryolarını dışa aktar (sistem senaryoları hariç)"
-                          >
-                            <Download size={13} />
-                          </button>
-                          {importedFileByComponent[component.id] && (
-                            <button
-                              onClick={() => exportScenarios(component, importedFileByComponent[component.id])}
-                              className={`${toolBtn} w-auto px-2 text-[11px] font-medium`}
-                              title="İçe aktarılan dosyanın adıyla kaydet"
-                            >
-                              Kaydet
-                            </button>
-                          )}
-                        </div>
+                        <button onClick={() => setLibraryOpen(true)} className="text-[11px] font-medium text-brand hover:underline" title="Tüm senaryoları yönet">
+                          Kütüphane
+                        </button>
                       </div>
 
                       <div className="flex-1 min-h-0 overflow-y-auto -mr-1 pr-1 space-y-2">
                         {scenarios.length === 0 && (
-                          <p className="text-xs text-ink-mute px-1 py-1">Henüz senaryo yok. Aşağıdan bir senaryo ya da sistem senaryosu ekle.</p>
+                          <p className="text-xs text-ink-mute px-1 py-1">Karta eklenmiş senaryo yok. Aşağıdan yeni senaryo oluştur ya da kütüphaneden ekle.</p>
                         )}
                         {scenarios.map(({ scenario, system }) => renderScenario(system ? SYSTEM_OWNER : component.id, component.id, scenario))}
                       </div>
                       <div className="flex gap-2 flex-shrink-0">
                         <button onClick={() => void addScenario(component.id)} className={`${dashedAdd} h-9 flex-1 text-sm font-medium border-brand/25 text-brand bg-brand/[0.03]`}>
-                          <Plus size={14} /> Senaryo ekle
+                          <Plus size={14} /> Yeni senaryo
                         </button>
-                        <button
-                          onClick={() => openLinkSystem(component.id)}
-                          disabled={systemScenarios.length === 0}
-                          title={systemScenarios.length === 0 ? 'Önce Sistem senaryoları panelinden bir senaryo oluştur' : 'Sistem senaryosunu bu karta bağla'}
-                          className={`${dashedAdd} h-9 flex-1 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
-                        >
-                          <Link2 size={14} /> Sistem senaryosu ekle
-                        </button>
+                        {(() => {
+                          const linkable = linkableScenarios(component.id)
+                          const none = linkable.system.length + linkable.own.length === 0
+                          return (
+                            <button
+                              onClick={() => openLinkScenario(component.id)}
+                              disabled={none}
+                              title={none ? 'Kütüphanede bu karta eklenebilecek senaryo yok' : 'Sistem senaryosu ya da bu bileşenin kartta olmayan bir senaryosunu ekle'}
+                              className={`${dashedAdd} h-9 flex-1 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
+                            >
+                              <Link2 size={14} /> Kütüphaneden ekle
+                            </button>
+                          )
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -1754,99 +1744,175 @@ export default function TestToolRunnerPage() {
       </Modal>
 
 
-      {/* Sistem senaryoları — sağdan açılan çekmece, kartların üstünde katman */}
+      {/* Senaryo kütüphanesi — sağdan açılan çekmece, kartların üstünde katman */}
       <aside
-        aria-hidden={!systemPanelOpen}
+        aria-hidden={!libraryOpen}
         className={`fixed top-14 right-0 bottom-0 z-20 w-full max-w-[40rem] flex flex-col bg-white border-l border-edge
                     shadow-[-24px_0_48px_-28px_rgba(15,17,21,0.45)] transition-transform duration-200 ease-out
-                    ${systemPanelOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+                    ${libraryOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
       >
         <div className={`flex items-center gap-2.5 px-4 h-12 flex-shrink-0 ${PANEL_TONE.violet.head}`}>
-          <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Workflow size={13} /></span>
-          <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Sistem senaryoları</span>
-          <span className="px-1.5 rounded-md bg-violet-500/10 text-violet-700 text-[11px] font-semibold">{systemScenarios.length}</span>
-          <div className="ml-auto flex items-center gap-1 flex-shrink-0">
-            <button onClick={() => document.getElementById('system-scenario-import')?.click()} className={toolBtn} title="Sistem senaryolarını içe aktar">
-              <Upload size={13} />
-            </button>
-            <input
-              id="system-scenario-import"
-              type="file"
-              accept=".json,.idltest.json"
-              className="hidden"
-              onChange={(e) => {
-                void importBundle(SYSTEM_OWNER, e.target.files?.[0] ?? null, 'idl-system-scenarios')
-                e.currentTarget.value = ''
-              }}
-            />
-            <button onClick={exportSystemScenarios} disabled={systemScenarios.length === 0} className={toolBtn} title="Sistem senaryolarını dışa aktar">
-              <Download size={13} />
-            </button>
-            <span className="h-4 w-px bg-violet-500/20 mx-0.5" />
-            <button onClick={() => setSystemPanelOpen(false)} className={toolBtn} title="Kapat (Esc)">
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <p className="text-xs text-ink-soft">
-            Bileşenler arası mesaj akışı. Bir bileşen kartına bağlanınca o bileşenin gözünden koşturulur.
-          </p>
-          {systemScenarios.length === 0 ? (
-            <p className="text-xs text-ink-mute">Henüz sistem senaryosu yok. Örneğin sistemin açılış akışını buradan tanımlayıp istediğin bileşen kartlarına ekleyebilirsin.</p>
-          ) : (
-            systemScenarios.map((sc) => renderScenario(SYSTEM_OWNER, null, sc))
-          )}
-          <button
-            onClick={() => void addScenario(SYSTEM_OWNER)}
-            disabled={systemMessages.length === 0}
-            title={systemMessages.length === 0 ? 'Projede henüz mesaj tanımlı değil' : undefined}
-            className={`${dashedAdd} h-9 text-sm font-medium border-violet-300/60 text-violet-700 bg-violet-50/40 disabled:opacity-40 disabled:cursor-not-allowed`}
-          >
-            <Plus size={14} /> Sistem senaryosu ekle
+          <span className={`${panelTile} ${PANEL_TONE.violet.tile}`}><Library size={13} /></span>
+          <span className={`${panelLabel} ${PANEL_TONE.violet.label}`}>Senaryolar</span>
+          <span className="px-1.5 rounded-md bg-violet-500/10 text-violet-700 text-[11px] font-semibold">{totalScenarios}</span>
+          <button onClick={() => setLibraryOpen(false)} className={`${toolBtn} ml-auto`} title="Kapat (Esc)">
+            <X size={14} />
           </button>
+        </div>
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-edge flex-shrink-0">
+          <div className={segmentGroup}>
+            {([['all', 'Tümü'], ['system', 'Sistem'], ['component', 'Bileşen']] as const).map(([key, label]) => (
+              <button key={key} onClick={() => setLibFilter(key)} className={segment(libFilter === key)}>{label}</button>
+            ))}
+          </div>
+          <input
+            value={libQuery}
+            onChange={(e) => setLibQuery(e.target.value)}
+            className={`${smallInput} flex-1`}
+            placeholder="Senaryo ara…"
+          />
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {[SYSTEM_OWNER, ...components.map((c) => c.id)]
+            .filter((owner) => libFilter === 'all' || (libFilter === 'system') === (owner === SYSTEM_OWNER))
+            .map((owner) => {
+              const system = owner === SYSTEM_OWNER
+              const component = system ? null : componentById[owner]
+              const all = scenariosByComponent[owner] ?? []
+              const q = libQuery.trim().toLocaleLowerCase('tr')
+              const list = q ? all.filter((x) => x.name.toLocaleLowerCase('tr').includes(q)) : all
+              if (q && list.length === 0) return null
+              const closed = libGroupClosed[owner] ?? false
+              const importId = `scenario-import-${owner}`
+              return (
+                <section key={owner} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setLibGroupClosed((prev) => ({ ...prev, [owner]: !closed }))}
+                      className="flex items-center gap-1.5 min-w-0"
+                    >
+                      {closed ? <ChevronRight size={13} className="text-ink-mute" /> : <ChevronDown size={13} className="text-ink-mute" />}
+                      {system ? <Workflow size={13} className="text-violet-600" /> : <Cpu size={13} className="text-brand" />}
+                      <span className="text-sm font-semibold text-ink truncate">{system ? 'Sistem' : component?.name}</span>
+                      <span className="text-[11px] text-ink-mute">· {all.length}</span>
+                      {!system && activeComponentIds.includes(owner) && (
+                        <span className="text-[10px] font-medium px-1.5 py-px rounded border border-brand-focus/30 bg-brand/[0.06] text-brand">Aktif</span>
+                      )}
+                    </button>
+                    <div className="ml-auto flex items-center gap-1 flex-shrink-0">
+                      {!system && importedFileByComponent[owner] && (
+                        <span className="text-[11px] text-ink-mute font-mono truncate max-w-[9rem] mr-1" title={importedFileByComponent[owner]}>
+                          {importedFileByComponent[owner]}
+                        </span>
+                      )}
+                      <button onClick={() => document.getElementById(importId)?.click()} className={toolBtn} title="İçe aktar">
+                        <Upload size={13} />
+                      </button>
+                      <input
+                        id={importId}
+                        type="file"
+                        accept=".json,.idltest.json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null
+                          if (system) void importBundle(SYSTEM_OWNER, file, 'idl-system-scenarios')
+                          else if (component) void importScenarios(component, file)
+                          e.currentTarget.value = ''
+                        }}
+                      />
+                      <button
+                        onClick={() => { if (system) exportSystemScenarios(); else if (component) exportScenarios(component) }}
+                        disabled={all.length === 0}
+                        className={toolBtn}
+                        title="Dışa aktar"
+                      >
+                        <Download size={13} />
+                      </button>
+                      {!system && component && importedFileByComponent[owner] && (
+                        <button
+                          onClick={() => exportScenarios(component, importedFileByComponent[owner])}
+                          className={`${toolBtn} w-auto px-2 text-[11px] font-medium`}
+                          title="İçe aktarılan dosyanın adıyla kaydet"
+                        >
+                          Kaydet
+                        </button>
+                      )}
+                      <button
+                        onClick={() => void addScenario(owner)}
+                        disabled={system && systemMessages.length === 0}
+                        className={toolBtn}
+                        title={system ? (systemMessages.length === 0 ? 'Projede henüz mesaj tanımlı değil' : 'Yeni sistem senaryosu') : 'Yeni bileşen senaryosu (karta da eklenir)'}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  {!closed && (
+                    <div className="space-y-2 pl-1">
+                      {system && all.length === 0 && (
+                        <p className="text-xs text-ink-mute">Bileşenler arası mesaj akışı, ör. sistemin açılış akışı. Bileşen kartına eklenince o bileşenin gözünden koşturulur.</p>
+                      )}
+                      {!system && all.length === 0 && <p className="text-xs text-ink-mute">Bu bileşen için senaryo yok.</p>}
+                      {list.map((sc) => renderScenario(owner, null, sc))}
+                    </div>
+                  )}
+                </section>
+              )
+            })}
         </div>
       </aside>
 
       <Modal
         tone="light"
-        open={linkSystemModal.open}
-        onClose={() => setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })}
-        title="Sistem senaryosu ekle"
+        open={linkModal.open}
+        onClose={() => setLinkModal({ open: false, componentId: null, scenarioId: '' })}
+        title="Kütüphaneden ekle"
       >
         {(() => {
-          const compId = linkSystemModal.componentId ?? -1
-          const linked = new Set((entriesByComponent[compId] ?? []).map((e) => e.scenario_id))
-          const available = systemScenarios.filter((sc) => !linked.has(sc.dbId))
-          const selected = available.find((sc) => sc.id === linkSystemModal.scenarioId)
-          const preview = selected ? plannedSteps(compId, selected, true) : []
+          const compId = linkModal.componentId ?? -1
+          const { system, own } = linkableScenarios(compId)
+          const selectedOwn = own.find((x) => x.id === linkModal.scenarioId)
+          const selectedSystem = system.find((x) => x.id === linkModal.scenarioId)
+          const preview = selectedSystem ? plannedSteps(compId, selectedSystem, true) : []
           const runnable = preview.filter((x) => x.projected.runnable).length
           return (
             <div className="space-y-5">
               <p className="text-sm text-ink-soft -mt-1">{componentName(compId)}</p>
-              {available.length === 0 ? (
-                <p className="text-sm text-ink-mute">Tüm sistem senaryoları bu karta zaten ekli.</p>
+              {system.length + own.length === 0 ? (
+                <p className="text-sm text-ink-mute">Eklenebilecek senaryo yok; hepsi bu kartta.</p>
               ) : (
                 <div>
-                  <label className={labelCls}>Sistem senaryosu</label>
+                  <label className={labelCls}>Senaryo</label>
                   <select
-                    value={linkSystemModal.scenarioId}
-                    onChange={(e) => setLinkSystemModal((prev) => ({ ...prev, scenarioId: e.target.value }))}
+                    value={linkModal.scenarioId}
+                    onChange={(e) => setLinkModal((prev) => ({ ...prev, scenarioId: e.target.value }))}
                     className={inputCls}
                   >
-                    {available.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                    {own.length > 0 && (
+                      <optgroup label={`${componentName(compId)} senaryoları`}>
+                        {own.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                      </optgroup>
+                    )}
+                    {system.length > 0 && (
+                      <optgroup label="Sistem senaryoları">
+                        {system.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                      </optgroup>
+                    )}
                   </select>
-                  {selected && (
+                  {selectedSystem && (
                     <p className="mt-2 text-xs text-ink-mute">
                       Şu anki aktif bileşenlere göre {preview.length} adımdan {runnable} tanesi bu bileşen için koşturulur.
-                      Senaryo bağlı kalır; sistem senaryosundaki değişiklikler bu karta da yansır.
+                      Senaryo bağlı kalır; kütüphanedeki değişiklikler bu karta da yansır.
                     </p>
+                  )}
+                  {selectedOwn && (
+                    <p className="mt-2 text-xs text-ink-mute">{selectedOwn.steps.length} adımlık bileşen senaryosu karta geri eklenir.</p>
                   )}
                 </div>
               )}
               <div className="flex gap-2 justify-end">
-                <button onClick={() => setLinkSystemModal({ open: false, componentId: null, scenarioId: '' })} className={btnGhost}>İptal</button>
-                <button onClick={() => void linkSystemScenario()} disabled={!selected} className={btnPrimary}>Ekle</button>
+                <button onClick={() => setLinkModal({ open: false, componentId: null, scenarioId: '' })} className={btnGhost}>İptal</button>
+                <button onClick={() => void linkScenario()} disabled={!selectedOwn && !selectedSystem} className={btnPrimary}>Ekle</button>
               </div>
             </div>
           )
