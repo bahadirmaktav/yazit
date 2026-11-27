@@ -5,10 +5,11 @@ from typing import Optional
 
 import bcrypt
 from jose import JWTError, jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app.auth.api_tokens import READ_ONLY_METHODS, is_api_token, lookup_token
 from app.database import get_db
 from app.models.models import User
 
@@ -57,14 +58,31 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
 # ---------------------------------------------------------------------------
 
 def get_current_user(
+    request: Request,
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ) -> User:
+    """Bearer değeri `yzt_` ile başlıyorsa kişisel erişim token'ı, değilse oturum JWT'si.
+
+    Hangi yolla girildiği `request.state.api_token`'da durur (JWT ise None).
+    """
     credentials_exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Geçersiz kimlik bilgileri",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    request.state.api_token = None
+
+    if is_api_token(token):
+        api_token = lookup_token(db, token)
+        if api_token is None or not api_token.user.is_active:
+            raise credentials_exc
+        if api_token.read_only and request.method not in READ_ONLY_METHODS:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Bu token salt-okunur")
+        request.state.api_token = api_token
+        return api_token.user
+
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         username: str = payload.get("sub")
@@ -76,4 +94,16 @@ def get_current_user(
     user = db.query(User).filter(User.username == username).first()
     if user is None or not user.is_active:
         raise credentials_exc
+    return user
+
+
+def get_session_user(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> User:
+    """Yalnızca oturum JWT'siyle izin verilen işlemler (token yönetimi): sızan bir erişim
+    token'ı yeni token üretemesin, kendini ya da diğerlerini silemesin."""
+    if request.state.api_token is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Bu işlem erişim token'ıyla yapılamaz; oturum açarak yap")
     return user

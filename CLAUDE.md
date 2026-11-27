@@ -103,6 +103,7 @@ User ↔ Project  (ProjectMembership: role VIEWER | EDITOR | OWNER)
 Tüm route'lar JWT Bearer token gerektirir (`/auth/login` ve `/health` hariç). URL yapısı (koleksiyon route'ları trailing slash'lı, ör. `POST /projects/`):
 ```
 /auth/...
+/auth/tokens/{id}                              ← kişisel erişim token'ları: GET liste, POST {name, read_only} (düz `token` yalnızca bu cevapta), DELETE iptal; yalnızca oturum JWT'siyle
 GET /users/?q=                                 ← üye seçici için aktif kullanıcı adı önerileri [{id, username}]
 /projects/{id}/members/{user_id}               ← GET liste (tüm üyeler); POST {user_id, role}, PATCH {role}, DELETE yalnızca OWNER
 /projects/{id}/components/{id}
@@ -155,6 +156,8 @@ Roller sıralıdır: `VIEWER < EDITOR < OWNER`. Tüm router'lar `require_project
 
 ### Auth
 bcrypt doğrudan kullanılır (passlib yok). Şifreler bcrypt'in 72-byte limitini aşmamak için önce SHA-256 hex'e çevrilir — bunu "sadeleştirme", mevcut hash'ler bozulur. JWT `python-jose` ile, 8 saat expiry. Secret `IDL_SECRET_KEY` env var'dan okunur (dev için güvensiz default var).
+
+**Kişisel erişim token'ları** (`app/auth/api_tokens.py`, `ApiToken` modeli; MCP sunucusu ve betikler için): biçim `yzt_<rastgele>`, DB'de yalnızca sha256'sı durur. `get_current_user` Bearer değeri `yzt_` ile başlıyorsa token tablosuna, değilse JWT'ye bakar; hangi yolla girildiği `request.state.api_token`'da durur. `read_only` token GET/HEAD/OPTIONS dışında 403 alır. Token yönetimi `get_session_user` ile yalnızca oturum JWT'sine açıktır (sızan token yeni token üretemez). `last_used_at` dakikada en fazla bir kez yazılır. Token'lar proje rollerini aşmaz; sahibinin yetkileriyle çalışır.
 
 ### Frontend Structure
 - `src/App.tsx` — route'lar: `/login`, `/projects`, `/projects/:projectId`, `/projects/:projectId/test-tool`

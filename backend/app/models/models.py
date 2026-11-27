@@ -55,6 +55,7 @@ class User(Base):
 
     memberships = relationship("ProjectMembership", back_populates="user",
                                cascade="all, delete-orphan")
+    api_tokens  = relationship("ApiToken", back_populates="user", cascade="all, delete-orphan")
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +347,26 @@ class ProjectReleaseEntry(Base):
     release           = relationship("ProjectRelease", back_populates="entries")
     interface         = relationship("Interface", back_populates="release_entries")
     interface_version = relationship("InterfaceVersion", back_populates="release_entries")
+
+
+# ---------------------------------------------------------------------------
+# Kişisel erişim token'ları (MCP sunucusu / betikler)
+# ---------------------------------------------------------------------------
+
+class ApiToken(Base):
+    """Uzun ömürlü Bearer token. Düz değer yalnızca oluştururken döner; burada sha256'sı durur."""
+    __tablename__ = "api_tokens"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    user_id      = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name         = Column(String, nullable=False)
+    prefix       = Column(String, nullable=False)   # listede tanımak için ilk karakterler
+    token_hash   = Column(String, nullable=False, unique=True, index=True)
+    read_only    = Column(Boolean, nullable=False, default=False)
+    created_at   = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", back_populates="api_tokens")
 
 
 # ---------------------------------------------------------------------------

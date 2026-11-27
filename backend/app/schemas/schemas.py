@@ -36,6 +36,44 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ApiTokenCreate(BaseModel):
+    name: str
+    read_only: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Token adı boş olamaz")
+        if len(v) > 80:
+            raise ValueError("Token adı en fazla 80 karakter olabilir")
+        return v
+
+
+class ApiTokenOut(BaseModel):
+    id: int
+    name: str
+    prefix: str
+    read_only: bool
+    created_at: datetime
+    last_used_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+    @field_serializer("created_at")
+    def _created(self, v: datetime) -> str:
+        return _iso_utc(v)
+
+    @field_serializer("last_used_at")
+    def _used(self, v: Optional[datetime]) -> Optional[str]:
+        return _iso_utc(v) if v else None
+
+
+class ApiTokenCreated(ApiTokenOut):
+    token: str   # düz değer — yalnızca bu cevapta döner
+
+
 # ---------------------------------------------------------------------------
 # Project
 # ---------------------------------------------------------------------------
