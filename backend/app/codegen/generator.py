@@ -1,27 +1,33 @@
 """
 Kod üretim motoru.
 
-Bir bileşen için:
-  - Types.hpp             (proje genelinde custom tipler)
-  - {Server}_{Client}_{Service}.hpp/.cpp   (servis sınıfı)
-  - I{Server}_{Client}_{Service}Handler.hpp (handler interface)
-  - CMakeLists.txt
-  - example.cpp
+Girdi, bileşenin arayüzlerinin sözleşmeleridir (InterfaceSource; güncel halden ya da
+bir proje sürümündeki versiyon snapshot'larından). Bir bileşen için:
+  - Serializer.hpp, Handshake.hpp (sözleşme el sıkışması)
+  - Types.hpp             (arayüzlerin kullandığı custom tipler)
+  - {Local}_{Remote}_{Service}.hpp/.cpp     (servis sınıfı + versiyon sabitleri)
+  - I{Local}_{Remote}_{Service}Sender/Receiver.hpp
+  - CMakeLists.txt, example.cpp, yazit-versions.json
 """
 
 from __future__ import annotations
 
 import io
+import json
 import zipfile
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
 
 from jinja2 import Environment, StrictUndefined
 
-from app.models.models import (
-    Component, CustomType, CustomTypeKind, Interface,
-    Message, MessageDirection, Parameter, Project, Service, TypeField,
-)
+from app.models.models import CustomTypeKind, MessageDirection
+from app.versioning.contract import canonical_json
+
+# Parametre ve tip alanları sözleşmeden kurulan SimpleNamespace nesneleridir
+# (Parameter/TypeField ile aynı öznitelik adları).
+Parameter = Any
+TypeField = Any
 
 # ---------------------------------------------------------------------------
 # BITFIELD hesaplama yardımcıları
@@ -361,9 +367,10 @@ class I{{ class_name }}Sender {
 public:
     virtual ~I{{ class_name }}Sender() = default;
 
-    // Outgoing message interface
+    // Outgoing message interface. Returns false when the message was not sent
+    // (contract handshake not completed / mismatched, or channel not connected).
     {% for msg in outgoing_messages %}
-    virtual void send{{ msg.name }}({{ msg.params | join(", ") }}) = 0;
+    virtual bool send{{ msg.name }}({{ msg.params | join(", ") }}) = 0;
     {% endfor %}
 };
 """
@@ -401,37 +408,187 @@ public:
 _SERVICE_HPP = """\
 #pragma once
 
+#include "Handshake.hpp"
 #include "I{{ class_name }}Sender.hpp"
 #include "I{{ class_name }}Receiver.hpp"
 #include <yazit/IChannel.hpp>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+{% if svc.version == 0 %}
+// WARNING: generated from unsaved interface changes (version 0 = draft).
+// Save a version in Yazit and regenerate before shipping this code.
+{% endif %}
 class {{ class_name }} : public I{{ class_name }}Sender {
 public:
+    // Interface contract this code was generated from. The service sends it to
+    // the peer right after the channel connects (see Handshake.hpp); data is
+    // exchanged only when both sides carry the same contract hash.
+    static constexpr const char* kLocalComponent       = "{{ svc.local_name }}";
+    static constexpr const char* kRemoteComponent      = "{{ svc.remote_name }}";
+    static constexpr const char* kInterfaceName        = "{{ svc.interface_name }}";
+    static constexpr const char* kServiceName          = "{{ svc.service_name }}";
+    static constexpr uint16_t    kInterfaceVersion     = {{ svc.version }};  // 0 = unsaved draft
+    static constexpr const char* kInterfaceVersionDate = "{{ svc.version_date }}";  // UTC, empty for a draft
+    static constexpr const char* kContractHash         = "{{ svc.contract_hash }}";
+
+    using StateHandler     = yazit::IChannel::StateHandler;
+    using HandshakeHandler = std::function<void(HandshakeState, const HandshakeInfo& peer)>;
+
     {{ class_name }}(std::shared_ptr<yazit::IChannel> channel,
                      I{{ class_name }}Receiver& receiver);
 
-    // Outgoing messages — call these to send data to the remote side
+    // The service owns the channel's state handler (it starts the handshake on
+    // Connected). Register your own state callback here, not on the channel.
+    void setStateHandler(StateHandler handler);
+    // Called when the peer's handshake arrives (Verified or Mismatch).
+    void setHandshakeHandler(HandshakeHandler handler);
+    // Receives every handshake / rejection log line. Default: std::cerr.
+    void setLogHandler(HandshakeLogHandler handler);
+
+    HandshakeState handshakeState() const { return handshake_.load(); }
+    HandshakeInfo localHandshake() const;
+    HandshakeInfo peerHandshake() const;
+
+    // Outgoing messages — call these to send data to the remote side.
+    // They return false (and log the reason) until the handshake is verified.
     {% for msg in outgoing_messages %}
-    void send{{ msg.name }}({{ msg.params | join(", ") }}) override;
+    bool send{{ msg.name }}({{ msg.params | join(", ") }}) override;
     {% endfor %}
 
 private:
     void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
+    void onChannelState_(yazit::ChannelState state);
+    void onHandshake_(const std::vector<uint8_t>& data);
+    bool ready_(const std::string& action);
+    void log_(const std::string& line);
 
     std::shared_ptr<yazit::IChannel> channel_;
     I{{ class_name }}Receiver& receiver_;
+
+    std::atomic<HandshakeState> handshake_{HandshakeState::Pending};
+    mutable std::mutex mu_;
+    StateHandler stateHandler_;
+    HandshakeHandler handshakeHandler_;
+    HandshakeLogHandler logHandler_ = default_handshake_log;
+    HandshakeInfo peer_;
+    std::string mismatch_;
 
     // Message type identifiers used in the framing header
     {% for msg in all_messages %}
     static constexpr uint16_t k{{ msg.name }}Id = {{ msg.id }};
     {% endfor %}
 };
+"""
+
+# ---------------------------------------------------------------------------
+# Template: Handshake.hpp
+# ---------------------------------------------------------------------------
+
+_HANDSHAKE_HPP = """\
+#pragma once
+
+#include "Serializer.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+
+// Contract handshake (Yazit handshake protocol 1).
+//
+// Right after the channel connects, each service sends one handshake frame
+// (message id kHandshakeMsgId) describing the interface contract it was
+// generated from. Data messages are exchanged only after the peer's handshake
+// has arrived and its contract hash equals ours. Until then, and after a
+// mismatch, incoming data is dropped and send*() returns false; every rejection
+// is reported through the service's log handler.
+//
+// Payload (big-endian, Serializer.hpp encoding):
+//   uint8  protocol           kHandshakeProtocol
+//   string component          sender component name
+//   string interface_name
+//   string service
+//   uint16 interface_version  0 = generated from an unsaved draft
+//   string version_date       UTC ISO-8601 time the version was saved, empty for a draft
+//   string contract_hash      sha256 (hex) of the interface contract
+//   string build_time         __DATE__ " " __TIME__ of the sender's service code
+
+constexpr uint16_t kHandshakeMsgId    = 0xFF00;
+constexpr uint8_t  kHandshakeProtocol = 1;
+
+enum class HandshakeState { Pending, Verified, Mismatch };
+
+struct HandshakeInfo {
+    uint8_t     protocol = kHandshakeProtocol;
+    std::string component;
+    std::string interface_name;
+    std::string service;
+    uint16_t    interface_version = 0;
+    std::string version_date;
+    std::string contract_hash;
+    std::string build_time;
+};
+
+using HandshakeLogHandler = std::function<void(const std::string&)>;
+
+inline void default_handshake_log(const std::string& line)
+{
+    std::cerr << "[yazit] " << line << '\\n';
+}
+
+inline std::vector<uint8_t> encode_handshake(const HandshakeInfo& h)
+{
+    std::vector<uint8_t> v;
+    write_be(v, h.protocol);
+    write_string(v, h.component);
+    write_string(v, h.interface_name);
+    write_string(v, h.service);
+    write_be(v, h.interface_version);
+    write_string(v, h.version_date);
+    write_string(v, h.contract_hash);
+    write_string(v, h.build_time);
+    return v;
+}
+
+// Throws DecodeError on a truncated payload.
+inline HandshakeInfo decode_handshake(const std::vector<uint8_t>& data)
+{
+    HandshakeInfo h;
+    size_t off = 0;
+    h.protocol = read_be<uint8_t>(data, off);
+    if (h.protocol != kHandshakeProtocol)
+        return h;  // unknown layout: keep only the protocol number
+    h.component         = read_string(data, off);
+    h.interface_name    = read_string(data, off);
+    h.service           = read_string(data, off);
+    h.interface_version = read_be<uint16_t>(data, off);
+    h.version_date      = read_string(data, off);
+    h.contract_hash     = read_string(data, off);
+    h.build_time        = read_string(data, off);
+    return h;
+}
+
+// "Robot v3 (2026-11-27T14:32:05Z, built Nov 27 2026 10:00:00, hash 1a2b3c4d)"
+inline std::string describe_handshake(const HandshakeInfo& h)
+{
+    std::string s = h.component.empty() ? std::string("?") : h.component;
+    s += h.interface_version == 0 ? " draft" : " v" + std::to_string(h.interface_version);
+    s += " (";
+    if (!h.version_date.empty())
+        s += h.version_date + ", ";
+    s += "built " + (h.build_time.empty() ? std::string("?") : h.build_time);
+    s += ", hash " + h.contract_hash.substr(0, 8) + ")";
+    return s;
+}
 """
 
 # ---------------------------------------------------------------------------
@@ -553,6 +710,12 @@ _SERVICE_CPP = """\
 #include "Serializer.hpp"
 
 #include <stdexcept>
+#include <utility>
+
+namespace {
+// Compile time of this file, sent in the handshake to tell builds apart.
+const char* const kBuildTime = __DATE__ " " __TIME__;
+}
 
 // ---------------------------------------------------------------------------
 
@@ -566,18 +729,148 @@ _SERVICE_CPP = """\
         [this](uint16_t t, const std::vector<uint8_t>& d) {
             handleRawMessage_(t, d);
         });
+    channel_->setStateHandler(
+        [this](yazit::ChannelState s) {
+            onChannelState_(s);
+        });
+}
+
+void {{ class_name }}::setStateHandler(StateHandler handler)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    stateHandler_ = std::move(handler);
+}
+
+void {{ class_name }}::setHandshakeHandler(HandshakeHandler handler)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    handshakeHandler_ = std::move(handler);
+}
+
+void {{ class_name }}::setLogHandler(HandshakeLogHandler handler)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    logHandler_ = std::move(handler);
+}
+
+HandshakeInfo {{ class_name }}::localHandshake() const
+{
+    HandshakeInfo h;
+    h.component         = kLocalComponent;
+    h.interface_name    = kInterfaceName;
+    h.service           = kServiceName;
+    h.interface_version = kInterfaceVersion;
+    h.version_date      = kInterfaceVersionDate;
+    h.contract_hash     = kContractHash;
+    h.build_time        = kBuildTime;
+    return h;
+}
+
+HandshakeInfo {{ class_name }}::peerHandshake() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return peer_;
+}
+
+// --- Contract handshake ---
+
+void {{ class_name }}::onChannelState_(yazit::ChannelState state)
+{
+    if (state == yazit::ChannelState::Connected) {
+        handshake_ = HandshakeState::Pending;
+        if (!channel_->send(kHandshakeMsgId, encode_handshake(localHandshake())))
+            log_(std::string(kInterfaceName) + "/" + kServiceName + ": could not send the contract handshake");
+    } else {
+        handshake_ = HandshakeState::Pending;
+    }
+
+    StateHandler h;
+    { std::lock_guard<std::mutex> lk(mu_); h = stateHandler_; }
+    if (h) h(state);
+}
+
+void {{ class_name }}::onHandshake_(const std::vector<uint8_t>& data)
+{
+    const HandshakeInfo local = localHandshake();
+    HandshakeInfo peer;
+    std::string problem;
+    try {
+        peer = decode_handshake(data);
+        if (peer.protocol != kHandshakeProtocol)
+            problem = "unsupported handshake protocol " + std::to_string(peer.protocol);
+        else if (peer.service != local.service)
+            problem = "peer service is " + peer.service;
+        else if (peer.contract_hash != local.contract_hash)
+            problem = peer.interface_version != 0 && local.interface_version != 0
+                      && peer.interface_version != local.interface_version
+                ? (peer.interface_version < local.interface_version
+                       ? "peer runs an older contract" : "peer runs a newer contract")
+                : "contract hash differs";
+    } catch (const DecodeError&) {
+        problem = "malformed handshake";
+    }
+
+    const std::string label = std::string(kInterfaceName) + "/" + kServiceName;
+    std::string line;
+    if (problem.empty()) {
+        line = label + ": contract verified with " + describe_handshake(peer);
+    } else {
+        line = label + " contract mismatch: local " + describe_handshake(local)
+             + ", peer " + describe_handshake(peer) + " - " + problem
+             + "; data exchange blocked";
+    }
+
+    HandshakeHandler h;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        peer_ = peer;
+        mismatch_ = problem.empty() ? std::string() : line;
+        h = handshakeHandler_;
+    }
+    const HandshakeState state = problem.empty() ? HandshakeState::Verified : HandshakeState::Mismatch;
+    handshake_ = state;
+    log_(line);
+    if (h) h(state, peer);
+}
+
+bool {{ class_name }}::ready_(const std::string& action)
+{
+    switch (handshake_.load()) {
+    case HandshakeState::Verified:
+        return true;
+    case HandshakeState::Pending:
+        log_(std::string(kInterfaceName) + "/" + kServiceName + ": " + action
+             + " refused - contract handshake with the peer has not completed");
+        return false;
+    case HandshakeState::Mismatch:
+    default: {
+        std::string reason;
+        { std::lock_guard<std::mutex> lk(mu_); reason = mismatch_; }
+        log_(action + " refused - " + reason);
+        return false;
+    }
+    }
+}
+
+void {{ class_name }}::log_(const std::string& line)
+{
+    HandshakeLogHandler h;
+    { std::lock_guard<std::mutex> lk(mu_); h = logHandler_; }
+    if (h) h(line);
 }
 
 // --- Outgoing messages ---
 
 {% for msg in outgoing_messages %}
-void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
+bool {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 {
+    if (!ready_("send{{ msg.name }}"))
+        return false;
     std::vector<uint8_t> payload;
     {% for p in msg.raw_params %}
     {{ p | serialize_expr }}
     {% endfor %}
-    channel_->send(k{{ msg.name }}Id, payload);
+    return channel_->send(k{{ msg.name }}Id, payload);
 }
 
 {% endfor %}
@@ -585,6 +878,13 @@ void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 
 void {{ class_name }}::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
+    if (msg_type == kHandshakeMsgId) {
+        onHandshake_(data);
+        return;
+    }
+    if (!ready_("incoming message " + std::to_string(msg_type)))
+        return;
+
     {% if incoming_messages %}
     {% if not (incoming_messages | selectattr('raw_params') | list) %}
     (void)data;  // no incoming message on this service has parameters
@@ -670,7 +970,7 @@ _EXAMPLE_CPP = """\
 // class Mock{{ svc.class_name }} : public I{{ svc.class_name }}Sender {
 // public:
 //     {% for msg in svc.outgoing_messages %}
-//     MOCK_METHOD(void, send{{ msg.name }}, ({{ msg.params | join(", ") }}), (override));
+//     MOCK_METHOD(bool, send{{ msg.name }}, ({{ msg.params | join(", ") }}), (override));
 //     {% endfor %}
 // };
 {% endfor %}
@@ -717,9 +1017,13 @@ int main()
     {% for svc in services %}
     My{{ svc.class_name }}Receiver receiver_{{ loop.index }};
     {{ svc.class_name }} svc_{{ loop.index }}(channel, receiver_{{ loop.index }});
+    // Data flows only after both sides agree on the contract (v{{ svc.version }}, hash {{ svc.contract_hash[:8] }}).
+    // svc_{{ loop.index }}.setHandshakeHandler([](HandshakeState state, const HandshakeInfo& peer) {
+    //     if (state == HandshakeState::Verified) { /* safe to send now */ }
+    // });
     // channel->open();
     {% for msg in svc.outgoing_messages %}
-    // svc_{{ loop.index }}.send{{ msg.name }}(/* args */);
+    // svc_{{ loop.index }}.send{{ msg.name }}(/* args */);  // false until the handshake is verified
     {% endfor %}
     {% endfor %}
 
@@ -733,11 +1037,33 @@ int main()
 # ---------------------------------------------------------------------------
 
 @dataclass
+class InterfaceSource:
+    """Kod üretiminin girdisi: bir arayüzün sözleşmesi ve versiyon bilgisi.
+
+    Güncel halden üretimde sözleşme DB'den o an kurulur; sürümden üretimde
+    versiyon snapshot'ından gelir. Üretici yalnızca sözleşmeyi okur, böylece iki
+    yol aynı kodu verir.
+    """
+    contract: Dict[str, Any]
+    version: int          # 0 = kaydedilmemiş taslak
+    version_date: str     # UTC ISO-8601, taslakta ""
+    contract_hash: str
+
+
+class TypeConflictError(Exception):
+    """Bileşenin arayüzleri aynı adlı bir tipi farklı tanımlarla kullanıyor."""
+
+    def __init__(self, conflicts: List[Dict[str, Any]]):
+        super().__init__("type conflict")
+        self.conflicts = conflicts   # [{"type": ad, "interfaces": [arayüz adları]}]
+
+
+@dataclass
 class MsgInfo:
     name: str
     id: int
     params: List[str]       # cpp_param string listesi
-    raw_params: List[Parameter]
+    raw_params: List[Any]
 
 
 @dataclass
@@ -745,6 +1071,13 @@ class SvcInfo:
     class_name: str
     outgoing_messages: List[MsgInfo]
     incoming_messages: List[MsgInfo]
+    local_name: str = ""
+    remote_name: str = ""
+    interface_name: str = ""
+    service_name: str = ""
+    version: int = 0
+    version_date: str = ""
+    contract_hash: str = ""
 
     @property
     def all_messages(self) -> List[MsgInfo]:
@@ -752,56 +1085,125 @@ class SvcInfo:
 
 
 # ---------------------------------------------------------------------------
+# Sözleşme → üretici modeli
+# ---------------------------------------------------------------------------
+
+def _param_ns(p: Dict[str, Any]) -> SimpleNamespace:
+    return SimpleNamespace(name=p["name"], type_name=p["type"],
+                           collection_kind=p.get("collection"), array_size=p.get("array_size"))
+
+
+def _type_ns(t: Dict[str, Any], idx: int) -> SimpleNamespace:
+    kind = CustomTypeKind(t["kind"])
+    fields = []
+    for order, f in enumerate(t["fields"]):
+        fields.append(SimpleNamespace(
+            name=f["name"],
+            order=order,
+            type_name=f.get("type"),
+            collection_kind=f.get("collection"),
+            array_size=f.get("array_size"),
+            default_value=f.get("default"),
+            int_value=f.get("value"),
+            bit_width=f.get("bit_width"),
+        ))
+    return SimpleNamespace(id=idx, name=t["name"], kind=kind, base_type=t.get("base_type"), fields=fields)
+
+
+def merge_contract_types(contracts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sözleşmelerdeki tip tanımlarını birleştirir; bağımlılık sırasıyla döner.
+
+    Aynı adlı tip farklı sözleşmelerde farklı tanımlanmışsa (ör. sürümde iki arayüz
+    ortak bir struct'ın farklı versiyonlarını kullanıyorsa) TypeConflictError.
+    """
+    defs: Dict[str, Dict[str, Any]] = {}
+    variants: Dict[str, Dict[str, List[str]]] = {}
+    for c in contracts:
+        for t in c.get("types", []):
+            key = canonical_json(t)
+            variants.setdefault(t["name"], {}).setdefault(key, []).append(c["interface"]["name"])
+            defs.setdefault(t["name"], t)
+
+    conflicts = [
+        {"type": name, "interfaces": sorted({i for users in v.values() for i in users})}
+        for name, v in variants.items() if len(v) > 1
+    ]
+    if conflicts:
+        raise TypeConflictError(conflicts)
+
+    out: List[Dict[str, Any]] = []
+    done: set = set()
+
+    def visit(name: str, stack: set) -> None:
+        if name in done or name not in defs or name in stack:
+            return
+        stack.add(name)
+        t = defs[name]
+        if t["kind"] == "STRUCT":
+            for f in t["fields"]:
+                visit(f.get("type"), stack)
+        stack.discard(name)
+        done.add(name)
+        out.append(t)
+
+    for name in defs:
+        visit(name, set())
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Ana üretim fonksiyonu
 # ---------------------------------------------------------------------------
 
 def _build_file_dict(
-    component: Component,
-    project: Project,
-    interfaces: List[Interface],
-    custom_types: List[CustomType],
+    component_id: int,
+    component_name: str,
+    sources: List[InterfaceSource],
+    manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
     services_info: List[SvcInfo] = []
 
-    for iface in interfaces:
-        comp_a = iface.component_a
-        comp_b = iface.component_b
-        this_is_a = (component.id == comp_a.id)
+    for src in sources:
+        c = src.contract
+        comp_a, comp_b = c["component_a"], c["component_b"]
+        this_is_a = (component_id == comp_a["id"])
+        local_comp  = comp_a if this_is_a else comp_b
+        remote_comp = comp_b if this_is_a else comp_a
 
-        for svc in iface.services:
-            local_comp  = comp_a if this_is_a else comp_b
-            remote_comp = comp_b if this_is_a else comp_a
-            class_name  = f"{local_comp.name}_{remote_comp.name}_{svc.name}"
-
+        for svc in c["services"]:
+            class_name = f"{local_comp['name']}_{remote_comp['name']}_{svc['name']}"
             outgoing: List[MsgInfo] = []
             incoming: List[MsgInfo] = []
 
-            for msg in svc.messages:
-                a_sends = (msg.direction == MessageDirection.A_TO_B)
-                this_sends = (this_is_a == a_sends)
-
+            for msg in svc["messages"]:
+                a_sends = (msg["direction"] == MessageDirection.A_TO_B.value)
+                params = [_param_ns(p) for p in msg["params"]]
                 info = MsgInfo(
-                    name=msg.name,
-                    id=msg.id,
-                    params=[cpp_param(p) for p in msg.parameters],
-                    raw_params=list(msg.parameters),
+                    name=msg["name"],
+                    id=msg["id"],
+                    params=[cpp_param(p) for p in params],
+                    raw_params=params,
                 )
-                if this_sends:
-                    outgoing.append(info)
-                else:
-                    incoming.append(info)
+                (outgoing if this_is_a == a_sends else incoming).append(info)
 
             services_info.append(SvcInfo(
                 class_name=class_name,
                 outgoing_messages=outgoing,
                 incoming_messages=incoming,
+                local_name=local_comp["name"],
+                remote_name=remote_comp["name"],
+                interface_name=c["interface"]["name"],
+                service_name=svc["name"],
+                version=src.version,
+                version_date=src.version_date,
+                contract_hash=src.contract_hash,
             ))
 
-    # Insertion order (id ascending) guarantees dependency-safe declaration order.
-    custom_types = sorted(custom_types, key=lambda ct: ct.id)
+    # Yalnızca bu bileşenin arayüzlerinin kullandığı tipler, bağımlılık sırasıyla
+    custom_types = [_type_ns(t, i) for i, t in enumerate(merge_contract_types([s.contract for s in sources]))]
 
     has_custom_types = bool(custom_types)
-    prefix = component.name
+    prefix = component_name
     files: Dict[str, str] = {}
 
     custom_type_kinds = {ct.name: ct.kind.value for ct in custom_types}
@@ -835,6 +1237,7 @@ def _build_file_dict(
             bitfield_infos_map[ct.id] = infos
 
     files[f"{prefix}/Serializer.hpp"] = _SERIALIZER_HPP
+    files[f"{prefix}/Handshake.hpp"] = _HANDSHAKE_HPP
 
     if has_custom_types:
         files[f"{prefix}/Types.hpp"] = _env.from_string(_TYPES_HPP).render(
@@ -846,6 +1249,7 @@ def _build_file_dict(
 
     for svc in services_info:
         ctx = dict(
+            svc=svc,
             class_name=svc.class_name,
             has_custom_types=has_custom_types,
             outgoing_messages=svc.outgoing_messages,
@@ -858,25 +1262,28 @@ def _build_file_dict(
         files[f"{prefix}/{svc.class_name}.cpp"] = _env.from_string(_SERVICE_CPP).render(**ctx)
 
     files[f"{prefix}/CMakeLists.txt"] = _env.from_string(_CMAKE).render(
-        component_name=component.name,
+        component_name=component_name,
         services=services_info,
     )
     files[f"{prefix}/example.cpp"] = _env.from_string(_EXAMPLE_CPP).render(
-        component_name=component.name,
+        component_name=component_name,
         services=services_info,
         has_custom_types=has_custom_types,
     )
+
+    if manifest is not None:
+        files[f"{prefix}/yazit-versions.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
     return files
 
 
 def generate_zip(
-    component: Component,
-    project: Project,
-    interfaces: List[Interface],
-    custom_types: List[CustomType],
+    component_id: int,
+    component_name: str,
+    sources: List[InterfaceSource],
+    manifest: Optional[Dict[str, Any]] = None,
 ) -> bytes:
-    files = _build_file_dict(component, project, interfaces, custom_types)
+    files = _build_file_dict(component_id, component_name, sources, manifest)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for path, content in files.items():
@@ -885,10 +1292,10 @@ def generate_zip(
 
 
 def generate_preview(
-    component: Component,
-    project: Project,
-    interfaces: List[Interface],
-    custom_types: List[CustomType],
+    component_id: int,
+    component_name: str,
+    sources: List[InterfaceSource],
+    manifest: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, str]]:
-    files = _build_file_dict(component, project, interfaces, custom_types)
+    files = _build_file_dict(component_id, component_name, sources, manifest)
     return [{"name": path, "content": content} for path, content in files.items()]

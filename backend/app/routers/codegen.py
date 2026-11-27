@@ -1,25 +1,27 @@
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import get_current_user
-from app.codegen.generator import generate_preview, generate_zip
+from app.codegen.generator import TypeConflictError, generate_preview, generate_zip
 from app.database import get_db
-from app.models.models import Component, CustomType, Interface, ProjectMembership, User
+from app.models.models import Component, ProjectMembership, User
+from app.versioning.service import codegen_sources
 
 router = APIRouter(prefix="/projects/{project_id}/components", tags=["codegen"])
 
 
-@router.get("/{component_id}/generate")
-def generate_code(
-    project_id: int,
-    component_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
+def _prepare(project_id: int, component_id: int, release_id: Optional[int],
+             user: User, db: Session) -> tuple[Component, Dict[str, Any]]:
+    """Erişimi doğrular, bileşeni ve üretim girdilerini döner.
+
+    release_id verilirse kod o sürümdeki arayüz versiyonlarının snapshot'larından üretilir.
+    """
     if not db.query(ProjectMembership).filter(
         ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == current_user.id,
+        ProjectMembership.user_id == user.id,
     ).first():
         raise HTTPException(status_code=404, detail="Proje bulunamadı")
 
@@ -30,23 +32,35 @@ def generate_code(
     if not component:
         raise HTTPException(status_code=404, detail="Bileşen bulunamadı")
 
-    # Bu bileşenin yer aldığı arayüzleri getir
-    interfaces = db.query(Interface).filter(
-        Interface.project_id == project_id,
-        (Interface.component_a_id == component_id) |
-        (Interface.component_b_id == component_id),
-    ).all()
+    try:
+        info = codegen_sources(project_id, component, release_id, db)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return component, info
 
-    custom_types = db.query(CustomType).filter(
-        CustomType.project_id == project_id
-    ).all()
 
-    zip_bytes = generate_zip(
-        component=component,
-        project=component.project,
-        interfaces=interfaces,
-        custom_types=custom_types,
-    )
+def _conflict(exc: TypeConflictError) -> HTTPException:
+    names = ", ".join(c["type"] for c in exc.conflicts)
+    return HTTPException(status_code=409, detail={
+        "message": f"Bileşenin arayüzleri şu tipleri farklı tanımlarla kullanıyor: {names}. "
+                   "Sürümde bu arayüzlerin aynı tip tanımını içeren versiyonlarını seç.",
+        "conflicts": exc.conflicts,
+    })
+
+
+@router.get("/{component_id}/generate")
+def generate_code(
+    project_id: int,
+    component_id: int,
+    release_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    component, info = _prepare(project_id, component_id, release_id, current_user, db)
+    try:
+        zip_bytes = generate_zip(component.id, component.name, info["sources"], info["manifest"])
+    except TypeConflictError as exc:
+        raise _conflict(exc) from exc
 
     return Response(
         content=zip_bytes,
@@ -61,37 +75,19 @@ def generate_code(
 def preview_code(
     project_id: int,
     component_id: int,
+    release_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not db.query(ProjectMembership).filter(
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == current_user.id,
-    ).first():
-        raise HTTPException(status_code=404, detail="Proje bulunamadı")
+    component, info = _prepare(project_id, component_id, release_id, current_user, db)
+    try:
+        files = generate_preview(component.id, component.name, info["sources"], info["manifest"])
+    except TypeConflictError as exc:
+        raise _conflict(exc) from exc
 
-    component = db.query(Component).filter(
-        Component.id == component_id,
-        Component.project_id == project_id,
-    ).first()
-    if not component:
-        raise HTTPException(status_code=404, detail="Bileşen bulunamadı")
-
-    interfaces = db.query(Interface).filter(
-        Interface.project_id == project_id,
-        (Interface.component_a_id == component_id) |
-        (Interface.component_b_id == component_id),
-    ).all()
-
-    custom_types = db.query(CustomType).filter(
-        CustomType.project_id == project_id
-    ).all()
-
-    files = generate_preview(
-        component=component,
-        project=component.project,
-        interfaces=interfaces,
-        custom_types=custom_types,
-    )
-
-    return {"files": files}
+    return {
+        "files": files,
+        "source": info["source"],
+        "interfaces": info["interfaces"],
+        "skipped": info["skipped"],
+    }

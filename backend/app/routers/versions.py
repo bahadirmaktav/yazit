@@ -1,5 +1,5 @@
 import json
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -9,9 +9,13 @@ from app.database import get_db
 from app.models.models import Interface, InterfaceVersion, ProjectMembership, User
 from app.schemas.schemas import (
     InterfaceDraftOut, InterfaceVersionCreate, InterfaceVersionDetail, InterfaceVersionOut,
+    VersionCompareOut,
 )
-from app.versioning.contract import canonical_json
-from app.versioning.service import draft_info
+from app.versioning.contract import build_contract, canonical_json, diff_contracts
+from app.versioning.service import draft_info, project_custom_types
+
+# Versiyon numarası el sıkışmada uint16 olarak gider; 0 taslağı belirtir
+MAX_VERSION_NUMBER = 0xFFFF
 
 router = APIRouter(
     prefix="/projects/{project_id}/interfaces/{interface_id}/versions",
@@ -56,6 +60,37 @@ def get_draft(
     return draft_info(iface, db)
 
 
+@router.get("/compare", response_model=VersionCompareOut)
+def compare_versions(
+    project_id: int,
+    interface_id: int,
+    from_id: Optional[int] = None,
+    to_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """from_id → to_id değişiklikleri. from_id yoksa boş sözleşmeden, to_id yoksa güncel halden."""
+    iface = _get_interface(project_id, interface_id, current_user, db)
+
+    def load(version_id: int) -> InterfaceVersion:
+        v = db.query(InterfaceVersion).filter(
+            InterfaceVersion.id == version_id, InterfaceVersion.interface_id == interface_id
+        ).first()
+        if not v:
+            raise HTTPException(status_code=404, detail="Versiyon bulunamadı")
+        return v
+
+    old_v = load(from_id) if from_id is not None else None
+    new_v = load(to_id) if to_id is not None else None
+    old = json.loads(old_v.contract) if old_v else None
+    new = json.loads(new_v.contract) if new_v else build_contract(iface, project_custom_types(project_id, db))
+    return {
+        "from_number": old_v.number if old_v else None,
+        "to_number": new_v.number if new_v else None,
+        "changes": diff_contracts(old, new),
+    }
+
+
 @router.get("/{version_id}", response_model=InterfaceVersionDetail)
 def get_version(
     project_id: int,
@@ -97,6 +132,8 @@ def create_version(
             status_code=422,
             detail=f"Versiyon numarası {latest if latest is not None else 0}'dan büyük olmalı",
         )
+    if number > MAX_VERSION_NUMBER:
+        raise HTTPException(status_code=422, detail=f"Versiyon numarası en fazla {MAX_VERSION_NUMBER} olabilir")
 
     v = InterfaceVersion(
         interface_id=iface.id,

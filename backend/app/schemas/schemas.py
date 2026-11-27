@@ -1,10 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer, field_validator
 
 from app.models.models import CustomTypeKind, MessageDirection, ScenarioKind
+
+
+def _iso_utc(v: datetime) -> str:
+    # SQLite zaman dilimini saklamaz; kayıtlar UTC yazılır
+    if v.tzinfo is None:
+        v = v.replace(tzinfo=timezone.utc)
+    return v.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +102,10 @@ class InterfaceOut(BaseModel):
     latest_version: Optional[int] = None
     # Güncel hal en son versiyondan farklı mı (hiç versiyon yoksa True)
     has_draft_changes: bool = True
+    # En son versiyonun kayıt zamanı (UTC ISO-8601, yoksa None)
+    latest_version_date: Optional[str] = None
+    # Güncel halin sözleşme hash'i (test ajanının el sıkışması bununla yapılır)
+    contract_hash: str = ""
 
     model_config = {"from_attributes": True}
 
@@ -299,8 +310,24 @@ class InterfaceVersionOut(BaseModel):
     contract_hash: str
     note: str
     created_at: datetime
+    created_by: Optional[str] = None   # kaydeden kullanıcının adı
 
     model_config = {"from_attributes": True}
+
+    @field_validator("created_by", mode="before")
+    @classmethod
+    def _username(cls, v: Any) -> Optional[str]:
+        return getattr(v, "username", v)
+
+    @field_serializer("created_at")
+    def _utc(self, v: datetime) -> str:
+        return _iso_utc(v)
+
+
+class VersionCompareOut(BaseModel):
+    from_number: Optional[int]   # None → boş sözleşme
+    to_number: Optional[int]     # None → güncel (kaydedilmemiş) hal
+    changes: List["ContractChange"]
 
 
 class InterfaceVersionDetail(InterfaceVersionOut):
@@ -369,3 +396,7 @@ class ProjectReleaseOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     entries: List[ReleaseEntryOut]
+
+    @field_serializer("created_at", "updated_at")
+    def _utc(self, v: datetime) -> str:
+        return _iso_utc(v)
