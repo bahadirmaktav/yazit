@@ -25,7 +25,7 @@ public:
     static constexpr const char* kServiceName          = "Motion";
     static constexpr uint16_t    kInterfaceVersion     = 1;  // 0 = unsaved draft
     static constexpr const char* kInterfaceVersionDate = "2026-11-27T00:00:00Z";  // UTC, empty for a draft
-    static constexpr const char* kContractHash         = "8e8ede2cc12066957c9b041aba5d931e6128d5ac235080749fbe89d183af5def";
+    static constexpr const char* kContractHash         = "b927272048d6735cfeb55fa8c476148e9b3a754eec0b065e21e1ac8ae57148e9";
 
     using StateHandler     = yazit::IChannel::StateHandler;
     using HandshakeHandler = std::function<void(HandshakeState, const HandshakeInfo& peer)>;

@@ -46,25 +46,6 @@ inline MotorFlags read_MotorFlags(const std::vector<uint8_t>& data, size_t& off)
     return bf;
 }
 
-struct Vec2 {
-    float x;
-    float y;
-};
-
-inline void write_be(std::vector<uint8_t>& v, const Vec2& s)
-{
-    write_be(v, s.x);
-    write_be(v, s.y);
-}
-
-inline Vec2 read_Vec2(const std::vector<uint8_t>& data, size_t& off)
-{
-    Vec2 s{};
-    s.x = read_be<float>(data, off);
-    s.y = read_be<float>(data, off);
-    return s;
-}
-
 struct MotorState {
     float rpm;
     uint16_t current_ma;
@@ -87,6 +68,25 @@ inline MotorState read_MotorState(const std::vector<uint8_t>& data, size_t& off)
     s.current_ma = read_be<uint16_t>(data, off);
     s.mode = static_cast<DriveMode>(read_be<uint8_t>(data, off));
     s.flags = read_MotorFlags(data, off);
+    return s;
+}
+
+struct Vec2 {
+    float x;
+    float y;
+};
+
+inline void write_be(std::vector<uint8_t>& v, const Vec2& s)
+{
+    write_be(v, s.x);
+    write_be(v, s.y);
+}
+
+inline Vec2 read_Vec2(const std::vector<uint8_t>& data, size_t& off)
+{
+    Vec2 s{};
+    s.x = read_be<float>(data, off);
+    s.y = read_be<float>(data, off);
     return s;
 }
 
