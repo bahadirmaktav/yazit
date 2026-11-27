@@ -4,6 +4,10 @@ import net from 'node:net'
 const HOST = process.env.TEST_AGENT_HOST || '127.0.0.1'
 const PORT = Number(process.env.TEST_AGENT_PORT || 8787)
 const STEP_TIMEOUT_MS = 7000
+// Arayüz sözleşme kontrolü (üretilen koddaki Contract.hpp ile aynı biçim)
+const CONTRACT_HELLO_ID = 0xff00
+const CONTRACT_HELLO_FORMAT = 1
+const CONTRACT_TIMEOUT_MS = 2000
 
 const wss = new WebSocketServer({ host: HOST, port: PORT })
 const runs = new Map()
@@ -30,6 +34,86 @@ function buildFrame(type, payload) {
   header.writeUInt16BE(type, 0)
   header.writeUInt32BE(payload.length, 2)
   return Buffer.concat([header, payload])
+}
+
+// [u8 format][u8 flags, bit0 = reply][u32 len + interface name][u32 version][32-byte sha256]
+function encodeContractHello(contract, reply) {
+  const name = Buffer.from(contract.interface, 'utf8')
+  const head = Buffer.alloc(6)
+  head.writeUInt8(CONTRACT_HELLO_FORMAT, 0)
+  head.writeUInt8(reply ? 1 : 0, 1)
+  head.writeUInt32BE(name.length, 2)
+  const version = Buffer.alloc(4)
+  version.writeUInt32BE(contract.version >>> 0, 0)
+  return Buffer.concat([head, name, version, contract.hash])
+}
+
+function decodeContractHello(payload) {
+  if (payload.length < 6 || payload.readUInt8(0) !== CONTRACT_HELLO_FORMAT) return null
+  const reply = (payload.readUInt8(1) & 1) !== 0
+  const len = payload.readUInt32BE(2)
+  if (payload.length < 6 + len + 4 + 32) return null
+  const name = payload.subarray(6, 6 + len).toString('utf8')
+  const version = payload.readUInt32BE(6 + len)
+  const hash = Buffer.from(payload.subarray(10 + len, 42 + len))
+  return { interface: name, version, hash, reply }
+}
+
+// UI'dan gelen link.contracts: [{interface, version, hash (hex)}]
+function planContracts(link) {
+  const out = []
+  for (const c of Array.isArray(link?.contracts) ? link.contracts : []) {
+    const hash = typeof c?.hash === 'string' && /^[0-9a-f]{64}$/i.test(c.hash) ? Buffer.from(c.hash, 'hex') : null
+    if (!hash || typeof c?.interface !== 'string') continue
+    out.push({ interface: c.interface, version: Number(c.version) || 0, hash })
+  }
+  return out
+}
+
+const contractView = (c) => ({ version: c.version, hash: c.hash.toString('hex') })
+
+// Gelen hello'yu çözer, gerekiyorsa cevaplar ve sonucu yayınlar. Frame kuyruğuna girmez.
+function handleContractHello(runState, linkState, payload) {
+  const peer = decodeContractHello(payload)
+  if (!peer) return
+  const local = linkState.contracts.find((c) => c.interface === peer.interface)
+  if (local && !peer.reply) linkState.socket?.write(buildFrame(CONTRACT_HELLO_ID, encodeContractHello(local, true)))
+
+  const status = !local ? 'unknown_interface' : local.hash.equals(peer.hash) ? 'matched' : 'mismatched'
+  const previous = linkState.contractResults.get(peer.interface)
+  linkState.contractResults.set(peer.interface, status)
+  if (status === 'mismatched') runState.contractError = `${peer.interface} arayuz sozlesmesi uyusmuyor (${linkState.peerName || linkState.linkId})`
+  if (previous !== status) {
+    broadcastEvent('run.link.contract', {
+      runId: runState.runId, scenarioKey: runState.scenarioKey, linkId: linkState.linkId, peerName: linkState.peerName,
+      interface: peer.interface, status, local: local ? contractView(local) : null, peer: contractView(peer),
+    })
+  }
+  linkState.contractWaiters.get(peer.interface)?.()
+}
+
+// Link açılınca her sözleşme için hello gönderir, cevapları CONTRACT_TIMEOUT_MS kadar bekler.
+// Cevap gelmezse no_response yayınlanır ve run sürer (karşı taraf Permissive ya da eski kod olabilir).
+async function checkContracts(runState, linkState) {
+  await Promise.all(linkState.contracts.map((contract) => new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      linkState.contractWaiters.delete(contract.interface)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      linkState.contractWaiters.delete(contract.interface)
+      broadcastEvent('run.link.contract', {
+        runId: runState.runId, scenarioKey: runState.scenarioKey, linkId: linkState.linkId, peerName: linkState.peerName,
+        interface: contract.interface, status: 'no_response', local: contractView(contract), peer: null,
+      })
+      resolve()
+    }, CONTRACT_TIMEOUT_MS)
+    linkState.contractWaiters.set(contract.interface, done)
+    // Hello bağlantı anında zaten geldiyse beklemeye gerek yok
+    if (linkState.contractResults.has(contract.interface)) return done()
+    linkState.socket.write(buildFrame(CONTRACT_HELLO_ID, encodeContractHello(contract, false)))
+  })))
 }
 
 function parsePrimitive(typeName, raw) {
@@ -248,7 +332,8 @@ function createFrameReader(socket, linkState) {
       const size = buf.readUInt32BE(2)
       if (buf.length < 6 + size) break
       const payload = buf.subarray(6, 6 + size)
-      queue.push({ type, payload })
+      if (type === CONTRACT_HELLO_ID && linkState.onContractHello) linkState.onContractHello(payload)
+      else queue.push({ type, payload })
       buf = buf.subarray(6 + size)
     }
     flush()
@@ -398,8 +483,15 @@ async function executeRun(runId) {
   try {
     const links = planLinks(plan)
     if (links.length === 0) throw new Error('Baglanti konfigurasyonu yok')
+    runState.runId = runId
+    runState.scenarioKey = scenarioKey
     for (const link of links) {
-      runState.links.set(link.linkId, { linkId: link.linkId, peerName: link.peerName, socket: null, server: null, frameReader: null })
+      const linkState = {
+        linkId: link.linkId, peerName: link.peerName, socket: null, server: null, frameReader: null,
+        contracts: planContracts(link), contractResults: new Map(), contractWaiters: new Map(),
+      }
+      linkState.onContractHello = (payload) => handleContractHello(runState, linkState, payload)
+      runState.links.set(link.linkId, linkState)
     }
     await Promise.all(links.map(async (link) => {
       try {
@@ -409,12 +501,15 @@ async function executeRun(runId) {
         throw new Error(`${label} linki acilamadi: ${err instanceof Error ? err.message : err}`)
       }
       broadcastEvent('run.link.connected', { runId, scenarioKey, linkId: link.linkId, peerName: link.peerName })
+      await checkContracts(runState, runState.links.get(link.linkId))
     }))
+    if (runState.contractError) throw new Error(runState.contractError)
     const defaultLinkId = links[0].linkId
     broadcastEvent('run.started', { runId, stepCount: steps.length, scenarioKey, linkCount: links.length })
 
     for (const step of steps) {
       if (runState.stopRequested) throw new Error('Run durduruldu')
+      if (runState.contractError) throw new Error(runState.contractError)
       const stepId = String(step?.stepId ?? '')
       const direction = step?.direction === 'IN' ? 'IN' : 'OUT'
       const messageId = Number(step?.messageId)
