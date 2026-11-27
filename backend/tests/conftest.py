@@ -6,6 +6,7 @@ import tempfile
 _DB_DIR = tempfile.mkdtemp(prefix="yazit-test-")
 os.environ["YAZIT_DATABASE_URL"] = f"sqlite:///{os.path.join(_DB_DIR, 'test.db')}"
 os.environ.setdefault("YAZIT_ALLOW_REGISTRATION", "1")
+os.environ["YAZIT_SECRET_KEY"] = "test-only-secret"  # backend/.secret_key üretilmesin
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

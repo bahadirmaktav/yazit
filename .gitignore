@@ -36,6 +36,9 @@ backend/*.db-shm
 backend/*.db-wal
 backend/*.db.bak*
 
+# Otomatik üretilen JWT imza anahtarı (YAZIT_SECRET_KEY verilmezse)
+backend/.secret_key
+
 # ─── Node / Frontend ──────────────────────────────────────────────────────────
 node_modules/
 frontend/dist/

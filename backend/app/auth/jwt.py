@@ -1,6 +1,8 @@
 import hashlib
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 
 import bcrypt
@@ -13,7 +15,34 @@ from app.auth.api_tokens import READ_ONLY_METHODS, is_api_token, lookup_token
 from app.database import get_db
 from app.models.models import User
 
-SECRET_KEY = os.getenv("IDL_SECRET_KEY", "change-me-in-production-use-a-long-random-string")
+_SECRET_FILE = Path(__file__).resolve().parents[2] / ".secret_key"
+
+
+def _load_secret_key() -> str:
+    """YAZIT_SECRET_KEY (eski adı IDL_SECRET_KEY); verilmemişse backend/.secret_key.
+
+    Dosya yoksa rastgele bir anahtarla oluşturulur: herkesçe bilinen sabit bir anahtar kullanılmaz,
+    yeniden başlatmada da oturumlar düşmez.
+    """
+    env = os.getenv("YAZIT_SECRET_KEY") or os.getenv("IDL_SECRET_KEY")
+    if env:
+        return env
+    try:
+        key = _SECRET_FILE.read_text(encoding="utf-8").strip()
+        if key:
+            return key
+    except FileNotFoundError:
+        pass
+    key = secrets.token_urlsafe(48)
+    _SECRET_FILE.write_text(key, encoding="utf-8")
+    try:
+        _SECRET_FILE.chmod(0o600)
+    except OSError:
+        pass
+    return key
+
+
+SECRET_KEY = _load_secret_key()
 ALGORITHM  = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 8  # 8 saat
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 _tmp = tempfile.mkdtemp(prefix="yazit-export-")
 os.environ["YAZIT_DATABASE_URL"] = f"sqlite:///{os.path.join(_tmp, 'export.db')}"
+os.environ.setdefault("YAZIT_SECRET_KEY", "export-only")  # backend/.secret_key üretilmesin
 
 import app.main  # noqa: E402,F401  (tablolar + startup adımları)
 from app.auth.jwt import hash_password  # noqa: E402
