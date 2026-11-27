@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Download } from 'lucide-react'
-import type { Component, GeneratedFile } from '../../api/types'
+import { AlertTriangle, CircleAlert, Download, Loader2 } from 'lucide-react'
+import type { CodePreview, Component, ProjectRelease } from '../../api/types'
+import { formatVersionDate } from '../../lib/versionStatus'
 import { btnPrimary, sectionLabel } from '../ui/styles'
 import { highlightLines } from '../../lib/highlight'
 import FileIcon, { fileKind } from './FileIcon'
@@ -11,7 +12,13 @@ const MIN_CODE_WIDTH = 240
 
 interface Props {
   component: Component
-  files: GeneratedFile[]
+  /** null: yükleniyor ya da hata */
+  preview: CodePreview | null
+  error: string
+  releases: ProjectRelease[]
+  /** null → güncel halden üretim */
+  releaseId: number | null
+  onReleaseChange: (id: number | null) => void
   onDownload: () => void
 }
 
@@ -20,9 +27,17 @@ function fileLabel(fullPath: string, componentName: string): string {
   return fullPath.startsWith(prefix) ? fullPath.slice(prefix.length) : fullPath
 }
 
-export default function CodePreviewPanel({ component, files, onDownload }: Props) {
+export default function CodePreviewPanel({
+  component, preview, error, releases, releaseId, onReleaseChange, onDownload,
+}: Props) {
+  const files = useMemo(() => preview?.files ?? [], [preview])
   const [selected, setSelected] = useState<string>(files[0]?.name ?? '')
+  // Kaynak değişince seçili dosya yeni listede yoksa ilk dosyaya dön
+  useEffect(() => {
+    if (files.length > 0 && !files.some((f) => f.name === selected)) setSelected(files[0].name)
+  }, [files, selected])
   const current = files.find((f) => f.name === selected)
+  const drafts = preview?.interfaces.filter((i) => i.draft) ?? []
   const lines = useMemo(() => (current ? highlightLines(current.name, current.content) : []), [current])
 
   // Dosya listesi ile kod arasındaki ayırıcı sürüklenebilir
@@ -66,13 +81,64 @@ export default function CodePreviewPanel({ component, files, onDownload }: Props
             <span className="ml-2 font-normal text-ink-mute">{files.length} dosya</span>
           </h3>
         </div>
-        <button onClick={onDownload} className={`${btnPrimary} h-8 px-3 text-xs flex-shrink-0`}>
-          <Download size={13} /> ZIP indir
-        </button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <select
+            value={releaseId ?? ''}
+            onChange={(e) => onReleaseChange(e.target.value ? Number(e.target.value) : null)}
+            title="Kodun hangi arayüz versiyonlarından üretileceği"
+            className="h-8 rounded-lg border border-edge bg-white px-2 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-brand-focus/30"
+          >
+            <option value="">Kaynak: güncel hal</option>
+            {releases.map((r) => <option key={r.id} value={r.id}>Sürüm: {r.name}</option>)}
+          </select>
+          <button onClick={onDownload} disabled={!preview} className={`${btnPrimary} h-8 px-3 text-xs`}>
+            <Download size={13} /> ZIP indir
+          </button>
+        </div>
       </div>
 
+      {/* Gömülen arayüz versiyonları */}
+      {preview && (preview.interfaces.length > 0 || preview.skipped.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-edge bg-canvas/40 flex-shrink-0">
+          <span className="text-[11px] text-ink-mute mr-1">Gömülen versiyonlar</span>
+          {preview.interfaces.map((i) => (
+            <span
+              key={i.interface_id}
+              title={`${i.name} · hash ${i.contract_hash.slice(0, 12)}…${i.draft ? ' · kaydedilmemiş değişikliklerden üretildi (kInterfaceVersion = 0)' : ''}`}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px]
+                ${i.draft ? 'bg-amber-50 text-amber-800 border-amber-200/70' : 'bg-white text-ink border-edge'}`}
+            >
+              <span className="font-medium">{i.name}</span>
+              <span className="font-mono">{i.draft ? 'taslak' : `v${i.version}`}</span>
+              {!i.draft && i.version_date && <span className="text-ink-mute">· {formatVersionDate(i.version_date)}</span>}
+            </span>
+          ))}
+          {preview.skipped.length > 0 && (
+            <span className="text-[11px] text-ink-mute" title="Bu arayüzler seçili sürümde olmadığı için koda girmedi">
+              · sürümde yok: {preview.skipped.join(', ')}
+            </span>
+          )}
+          {drafts.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-amber-700">
+              <AlertTriangle size={12} /> Taslak arayüzler versiyon 0 ile gömülür; dağıtmadan önce versiyon kaydet.
+            </span>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <div className="m-4 flex gap-2 rounded-lg border border-rose-200/70 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <CircleAlert size={15} className="flex-shrink-0 mt-0.5" /> {error}
+        </div>
+      )}
+      {!preview && !error && (
+        <div className="flex items-center justify-center gap-2 py-10 text-sm text-ink-soft">
+          <Loader2 size={15} className="animate-spin" /> Kod üretiliyor…
+        </div>
+      )}
+
       {/* Body: file tree + code viewer */}
-      <div ref={bodyRef} className="flex flex-1 overflow-hidden">
+      <div ref={bodyRef} className={`flex flex-1 overflow-hidden ${preview ? '' : 'hidden'}`}>
         {/* File tree */}
         <div className="flex-shrink-0 bg-canvas/60 overflow-y-auto p-2 space-y-0.5" style={{ width: treeWidth, maxWidth: `calc(100% - ${MIN_CODE_WIDTH}px)` }}>
           {files.length === 0 ? (

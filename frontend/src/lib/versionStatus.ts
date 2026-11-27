@@ -53,3 +53,11 @@ export function versionLabel(iface: Interface): string {
   if (iface.latest_version === null) return 'taslak'
   return iface.has_draft_changes ? `v${iface.latest_version} •` : `v${iface.latest_version}`
 }
+
+/** UTC ISO zamanı yerel "27.11.2026 14:32" biçiminde. */
+export function formatVersionDate(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}

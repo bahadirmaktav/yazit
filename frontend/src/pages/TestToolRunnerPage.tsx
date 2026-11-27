@@ -679,6 +679,18 @@ export default function TestToolRunnerPage() {
     } else if (evt.event === 'run.finished') {
       const status = p.status === 'completed' || p.status === 'stopped' ? p.status : 'failed'
       logEntries.push({ kind: 'run', key, ts: evt.ts, runId, phase: 'finished', title: plan?.title ?? runId, status, reason: str(p.reason) || undefined })
+    } else if (evt.event === 'run.link.handshake') {
+      type Contract = { interfaceName?: string; version?: number; hash?: string }
+      const describe = (c: Contract | undefined) =>
+        c ? `${c.interfaceName ?? '?'} ${c.version ? `v${c.version}` : 'taslak'} (${String(c.hash ?? '').slice(0, 8)})` : '?'
+      const expected = Array.isArray(p.expected) ? (p.expected as Contract[]).map(describe).join(' / ') : '?'
+      const status = p.status === 'ok' || p.status === 'mismatch' ? p.status : 'missing'
+      logEntries.push({
+        kind: 'handshake', key, ts: evt.ts, runId, status,
+        peerName: str(p.peerName) || str(p.linkId),
+        component: p.component && typeof p.component === 'object' ? describe(p.component as Contract) : undefined,
+        expected,
+      })
     } else if (evt.event === 'run.message.injected') {
       const step = plan?.steps[str(p.stepId)]
       const messageId = num(p.messageId) ?? step?.messageId
@@ -709,11 +721,15 @@ export default function TestToolRunnerPage() {
   const logQ = logQuery.trim().toLocaleLowerCase('tr')
   const shownLogEntries = logEntries.filter((e) => {
     if (logOnlyFailed) {
-      const bad = e.kind === 'run' ? e.status === 'failed' : e.status === 'failed' || e.direction === 'UNEXPECTED'
+      const bad = e.kind === 'run' ? e.status === 'failed'
+        : e.kind === 'handshake' ? e.status !== 'ok'
+        : e.status === 'failed' || e.direction === 'UNEXPECTED'
       if (!bad) return false
     }
     if (!logQ) return true
-    const text = e.kind === 'run' ? e.title : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
+    const text = e.kind === 'run' ? e.title
+      : e.kind === 'handshake' ? `${e.peerName} ${e.component ?? ''} ${e.expected}`
+      : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
     return text.toLocaleLowerCase('tr').includes(logQ)
   })
   const shownRawEvents = agentEvents.filter((e) => !logQ || `${e.event} ${JSON.stringify(e.payload ?? {})}`.toLocaleLowerCase('tr').includes(logQ))
@@ -948,9 +964,21 @@ export default function TestToolRunnerPage() {
       window.alert(`Bağlantı ayarlarında port eksik: ${missingPorts.map(componentName).join(', ')}`)
       return
     }
+    // El sıkışmada kabul edilen sözleşmeler: bileşen ile peer arasındaki arayüzlerin güncel hali
+    const contractsBetween = (a: number, b: number) => interfaces
+      .filter((i) => (i.component_a_id === a && i.component_b_id === b) || (i.component_a_id === b && i.component_b_id === a))
+      .map((i) => ({
+        interfaceName: i.name,
+        version: i.has_draft_changes ? 0 : (i.latest_version ?? 0),
+        versionDate: i.has_draft_changes ? '' : (i.latest_version_date ?? ''),
+        hash: i.contract_hash,
+      }))
     const links = peerIds.map((peerId) => {
       const cfg = configs[keyFor(componentId, peerId)]
-      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port) }
+      return {
+        linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port),
+        contracts: contractsBetween(componentId, peerId),
+      }
     })
 
     const options = messagesByComponent[componentId] ?? []

@@ -13,7 +13,8 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import SaveVersionModal from '../versioning/SaveVersionModal'
-import { versionLabel } from '../../lib/versionStatus'
+import VersionHistoryModal from '../versioning/VersionHistoryModal'
+import { formatVersionDate, versionLabel } from '../../lib/versionStatus'
 import { messagesApi, parametersApi, servicesApi } from '../../api/client'
 import type { Component, Interface, Message, MessageDirection, Parameter, Service } from '../../api/types'
 import {
@@ -94,6 +95,7 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
   const [flash, setFlash] = useState('')
   const [editorKey, setEditorKey] = useState(0)
   const [saveOpen, setSaveOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const compA = components.find((c) => c.id === iface.component_a_id)
   const compB = components.find((c) => c.id === iface.component_b_id)
@@ -319,19 +321,21 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <span
-            title={iface.latest_version === null
+          <button
+            onClick={() => setHistoryOpen(true)}
+            title={(iface.latest_version === null
               ? 'Henüz kaydedilmiş versiyon yok'
-              : iface.has_draft_changes
-              ? `v${iface.latest_version} sonrasında kaydedilmemiş değişiklikler var`
-              : `Güncel hal v${iface.latest_version} ile aynı`}
-            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono
+              : `${iface.has_draft_changes
+                ? `v${iface.latest_version} sonrasında kaydedilmemiş değişiklikler var`
+                : `Güncel hal v${iface.latest_version} ile aynı`} · v${iface.latest_version} kaydı: ${formatVersionDate(iface.latest_version_date)}`)
+              + '\nVersiyon geçmişi ve farklar için tıkla'}
+            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono transition-colors
               ${iface.has_draft_changes
-                ? 'bg-amber-50 text-amber-700 border-amber-200/70'
-                : 'bg-white text-brand border-brand/15'}`}
+                ? 'bg-amber-50 text-amber-700 border-amber-200/70 hover:bg-amber-100'
+                : 'bg-white text-brand border-brand/15 hover:bg-brand/[0.05]'}`}
           >
             {versionLabel(iface)}
-          </span>
+          </button>
           <button
             onClick={() => setSaveOpen(true)}
             disabled={!iface.has_draft_changes}
@@ -353,6 +357,12 @@ export default function RightPanel({ projectId, iface, components, customTypeNam
         iface={iface}
         onClose={() => setSaveOpen(false)}
         onSaved={onChanged}
+      />
+      <VersionHistoryModal
+        open={historyOpen}
+        projectId={projectId}
+        iface={iface}
+        onClose={() => setHistoryOpen(false)}
       />
 
       <div className="flex flex-1 min-h-0">

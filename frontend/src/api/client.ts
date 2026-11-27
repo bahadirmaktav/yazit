@@ -1,6 +1,6 @@
 import axios from 'axios'
 import type {
-  Component, CustomType, GeneratedFile, Interface, InterfaceDraft, InterfaceVersion, Message,
+  CodePreview, Component, CustomType, Interface, InterfaceDraft, InterfaceVersion, Message, VersionCompare,
   Parameter, Project, ProjectRelease, ScenarioEntry, ScenarioKind, Service, TestScenario, TypeField, User,
 } from './types'
 
@@ -166,10 +166,11 @@ export const scenarioEntriesApi = {
 }
 
 export const codegenApi = {
-  generate: async (projectId: number, componentId: number, componentName: string) => {
+  /** releaseId verilirse kod o proje sürümündeki arayüz versiyonlarından üretilir. */
+  generate: async (projectId: number, componentId: number, componentName: string, releaseId?: number | null) => {
     const response = await api.get(
       `/projects/${projectId}/components/${componentId}/generate`,
-      { responseType: 'blob' },
+      { responseType: 'blob', params: releaseId ? { release_id: releaseId } : undefined },
     )
     const url = URL.createObjectURL(response.data)
     const a = document.createElement('a')
@@ -178,8 +179,9 @@ export const codegenApi = {
     a.click()
     URL.revokeObjectURL(url)
   },
-  preview: (projectId: number, componentId: number) =>
-    api.get<{ files: GeneratedFile[] }>(`/projects/${projectId}/components/${componentId}/preview`),
+  preview: (projectId: number, componentId: number, releaseId?: number | null) =>
+    api.get<CodePreview>(`/projects/${projectId}/components/${componentId}/preview`,
+      { params: releaseId ? { release_id: releaseId } : undefined }),
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +194,11 @@ export const versionsApi = {
     api.get<InterfaceDraft>(`/projects/${projectId}/interfaces/${interfaceId}/versions/draft`),
   create: (projectId: number, interfaceId: number, data: { number?: number; note?: string }) =>
     api.post<InterfaceVersion>(`/projects/${projectId}/interfaces/${interfaceId}/versions/`, data),
+  /** fromId yoksa boş sözleşmeden, toId yoksa güncel halden */
+  compare: (projectId: number, interfaceId: number, fromId: number | null, toId: number | null) =>
+    api.get<VersionCompare>(`/projects/${projectId}/interfaces/${interfaceId}/versions/compare`, {
+      params: { ...(fromId !== null ? { from_id: fromId } : {}), ...(toId !== null ? { to_id: toId } : {}) },
+    }),
 }
 
 export const releasesApi = {

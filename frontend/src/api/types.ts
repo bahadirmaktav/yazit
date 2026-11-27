@@ -26,6 +26,10 @@ export interface Interface {
   latest_version: number | null
   /** Güncel hal son versiyondan farklı mı (hiç versiyon yoksa true). */
   has_draft_changes: boolean
+  /** En son versiyonun kayıt zamanı (UTC ISO-8601). */
+  latest_version_date: string | null
+  /** Güncel halin sözleşme hash'i (sha256 hex). */
+  contract_hash: string
 }
 
 // ---------------------------------------------------------------------------
@@ -39,6 +43,16 @@ export interface InterfaceVersion {
   contract_hash: string
   note: string
   created_at: string
+  /** Kaydeden kullanıcının adı */
+  created_by: string | null
+}
+
+export interface VersionCompare {
+  /** null → boş sözleşme */
+  from_number: number | null
+  /** null → güncel (kaydedilmemiş) hal */
+  to_number: number | null
+  changes: ContractChange[]
 }
 
 export interface ContractChange {
@@ -124,6 +138,25 @@ export interface TypeField {
 export interface GeneratedFile {
   name: string
   content: string
+}
+
+/** Üretilen koda gömülen arayüz versiyonu */
+export interface CodegenInterface {
+  interface_id: number
+  name: string
+  /** 0 = kaydedilmemiş taslak */
+  version: number
+  version_date: string
+  contract_hash: string
+  draft: boolean
+}
+
+export interface CodePreview {
+  files: GeneratedFile[]
+  source: { kind: 'live' } | { kind: 'release'; release_id: number; release_name: string }
+  interfaces: CodegenInterface[]
+  /** Sürümden üretimde, sürümde olmadığı için atlanan arayüzler */
+  skipped: string[]
 }
 
 export interface CustomType {

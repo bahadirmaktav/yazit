@@ -3,7 +3,7 @@ import { Plus, Tag, Trash2 } from 'lucide-react'
 
 import { apiErrorMessage, releasesApi, versionsApi } from '../../api/client'
 import type { Component, Interface, InterfaceVersion, ProjectRelease } from '../../api/types'
-import { interfaceReleaseInfo } from '../../lib/versionStatus'
+import { formatVersionDate, interfaceReleaseInfo } from '../../lib/versionStatus'
 import Modal from '../ui/Modal'
 import { btnPrimary, iconBtnDanger, inputCls, labelCls, sectionLabel } from '../ui/styles'
 
@@ -172,13 +172,13 @@ export default function ReleasesModal({
                         value={entry?.interface_version_id ?? ''}
                         disabled={list.length === 0}
                         onChange={(e) => setEntry(iface.id, e.target.value ? Number(e.target.value) : null)}
-                        className={`${inputCls} !h-8 !w-36 text-xs ${entry && entry.number !== iface.latest_version ? '!border-amber-300' : ''}`}
+                        className={`${inputCls} !h-8 !w-56 text-xs ${entry && entry.number !== iface.latest_version ? '!border-amber-300' : ''}`}
                         title={list.length === 0 ? 'Bu arayüzün kaydedilmiş versiyonu yok' : undefined}
                       >
                         <option value="">{list.length === 0 ? 'Versiyon yok' : '— Sürümde değil —'}</option>
                         {list.map((v) => (
                           <option key={v.id} value={v.id}>
-                            v{v.number}{v.number === iface.latest_version ? ' (güncel)' : ''}
+                            v{v.number} · {formatVersionDate(v.created_at)}{v.number === iface.latest_version ? ' (güncel)' : ''}
                           </option>
                         ))}
                       </select>
