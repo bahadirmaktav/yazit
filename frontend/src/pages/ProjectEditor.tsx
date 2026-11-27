@@ -37,7 +37,8 @@ function layoutPosition(index: number, total: number) {
 }
 
 const MIN_RIGHT_WIDTH  = 260
-const MAX_RIGHT_WIDTH  = 800
+/** Varsayılan genişlik; sürükleyerek sayfanın yarısına kadar (ama en az buna kadar) genişletilebilir. */
+const DEFAULT_RIGHT_WIDTH = 800
 const MIN_BOTTOM_HEIGHT = 80
 const MAX_BOTTOM_HEIGHT = 280
 
@@ -57,7 +58,7 @@ export default function ProjectEditor() {
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
 
   // Panel boyutları
-  const [rightWidth, setRightWidth]       = useState(MAX_RIGHT_WIDTH)
+  const [rightWidth, setRightWidth]       = useState(DEFAULT_RIGHT_WIDTH)
   const [bottomHeight, setBottomHeight]   = useState(MAX_BOTTOM_HEIGHT)
 
   // Resize drag state
@@ -66,6 +67,7 @@ export default function ProjectEditor() {
   const dragStartX  = useRef(0)
   const dragStartY  = useRef(0)
   const dragStartRW = useRef(500)
+  const mainRef     = useRef<HTMLDivElement>(null)
   const dragStartBH = useRef(130)
 
   // Right panel tabs
@@ -128,7 +130,8 @@ export default function ProjectEditor() {
     const onMouseMove = (e: MouseEvent) => {
       if (isResizingH.current) {
         const delta = dragStartX.current - e.clientX
-        setRightWidth(Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, dragStartRW.current + delta)))
+        const max = Math.max(DEFAULT_RIGHT_WIDTH, (mainRef.current?.clientWidth ?? window.innerWidth) / 2)
+        setRightWidth(Math.max(MIN_RIGHT_WIDTH, Math.min(max, dragStartRW.current + delta)))
       }
       if (isResizingV.current) {
         const delta = dragStartY.current - e.clientY
@@ -235,7 +238,7 @@ export default function ProjectEditor() {
       </header>
 
       {/* Main area */}
-      <div className="flex flex-1 overflow-hidden">
+      <div ref={mainRef} className="flex flex-1 overflow-hidden">
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
