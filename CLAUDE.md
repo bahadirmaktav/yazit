@@ -115,6 +115,8 @@ PUT .../services/{id}/messages/order          ← {"ids": [...]} servisteki mesa
 PUT .../scenario-entries/order                 ← {"ids": [...]} kart sırası
 /projects/{id}/interfaces/{id}/versions/       ← GET liste, POST {number?, note?} taslağı dondur (409 değişiklik yok, 422 hata / küçük numara)
 GET .../versions/draft                         ← {has_changes, suggested_number, changes, issues, affected_interfaces}
+GET .../versions/discard                       ← geri alma önizlemesi {version, changes, restored_types, affected_interfaces} (409 versiyon yok)
+POST .../versions/discard                      ← taslağı at, güncel hali son versiyona döndür (409 değişiklik yok)
 GET .../versions/compare?from_id=&to_id=       ← fark listesi (from yoksa boş sözleşme, to yoksa güncel hal)
 GET .../versions/{id}                          ← snapshot (contract dahil)
 /projects/{id}/releases/{id}                   ← proje sürümleri; POST her arayüzün en güncel versiyonuyla başlar
@@ -127,7 +129,8 @@ Güncellemeler `PATCH` ile yapılır.
 ### Versiyonlama (`backend/app/versioning/`)
 
 - Arayüz düzenlemeleri (UI'nin otomatik kayıtları dahil) **taslaktır**; versiyon yalnızca "Versiyonu kaydet" ile (`POST .../versions/`) oluşur. Versiyon düz tam sayıdır (v1, v2…); önerilen numara son + 1, kullanıcı daha büyüğünü seçip numara atlayabilir.
-- `contract.build_contract()` arayüzün sözleşmesini üretir: bileşen adları, servisler, mesajlar (ID dahil), parametreler ve arayüzün **dolaylı kullandığı custom type'ların tam tanımları**. `contract_hash` bunun kanonik JSON'unun sha256'sıdır. Ortak bir tip değişince onu kullanan her arayüz taslak durumuna düşer (`affected_interfaces`).
+- `contract.build_contract()` arayüzün sözleşmesini üretir: bileşen adları, servisler, mesajlar (ID dahil), parametreler ve arayüzün **dolaylı kullandığı custom type'ların tam tanımları**. `contract_hash` bunun kanonik JSON'unun sha256'sıdır. Ortak bir tip değişince onu kullanan her arayüz taslak durumuna düşer (`affected_interfaces`). Sözleşmedeki tipler **ada göre** sıralıdır (DB ID'sine bağlı değil; startup'ta `_normalize_version_contracts()` eski snapshot'ları bu sıraya çevirip hash'i yeniden hesaplar).
+- **Taslağı geri alma** (`service.restore_interface`, UI'da "Geri al"): arayüzün servis/mesaj/parametreleri snapshot'tan baştan yazılır, mesajlar **aynı ID'leriyle** geri gelir; snapshot'taki tipler projede adlarıyla eşlenip tanımları geri yazılır (silinmişse yeniden oluşturulur, diğer tiplere dokunulmaz); arayüz ve bileşen adları da döner. Ortak tip / bileşen adı başka arayüzleri etkiliyorsa önizleme bunları listeler. Sonuç hash'i snapshot'la tutmazsa işlem rollback edilir (409).
 - `InterfaceOut.latest_version` / `has_draft_changes` liste route'unda güncel hash ile son versiyonun hash'i karşılaştırılarak hesaplanır (hiç versiyon yoksa taslak sayılır).
 - `contract.validate_interface()` kaydı engelleyen hataları (`error`) üretir: tanımsız tip, boyutsuz `array`, tekrarlanan servis/mesaj/parametre/alan adı, enum'da tekrarlanan değer, taşan bitfield, geçersiz C++ adı / anahtar kelime, kendini değer olarak içeren struct, ayrılmış aralıktaki mesaj ID'si (≥ `0xFF00`, ileride el sıkışma gibi sistem mesajları için). Boş servis/arayüz yalnızca `warning`.
 - Proje sürümü kullanıcının adlandırdığı bir seçkidir: her arayüz için bir versiyon, her zaman düzenlenebilir. Editör üst bandında seçilen sürüm (yalnızca UI state'i, varsayılan en yenisi) `frontend/src/lib/versionStatus.ts` ile rozetlere çevrilir: sürümdeki versiyon güncel değilse, taslak değişiklik varsa ya da arayüz sürümde yoksa arayüz listesinde, canvas kenarında ve iki bileşen kartında amber işaret çıkar.
