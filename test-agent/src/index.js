@@ -4,10 +4,9 @@ import net from 'node:net'
 const HOST = process.env.TEST_AGENT_HOST || '127.0.0.1'
 const PORT = Number(process.env.TEST_AGENT_PORT || 8787)
 const STEP_TIMEOUT_MS = 7000
-// Arayüz sözleşme kontrolü (üretilen koddaki Contract.hpp ile aynı biçim)
-const CONTRACT_HELLO_ID = 0xff00
-const CONTRACT_HELLO_FORMAT = 1
-const CONTRACT_TIMEOUT_MS = 2000
+// Arayüz handshake'i (üretilen servis kodundaki kHandshakeId ile aynı)
+const HANDSHAKE_ID = 0xff00
+const HANDSHAKE_TIMEOUT_MS = 2000
 
 const wss = new WebSocketServer({ host: HOST, port: PORT })
 const runs = new Map()
@@ -36,83 +35,87 @@ function buildFrame(type, payload) {
   return Buffer.concat([header, payload])
 }
 
-// [u8 format][u8 flags, bit0 = reply][u32 len + interface name][u32 version][32-byte sha256]
-function encodeContractHello(contract, reply) {
-  const name = Buffer.from(contract.interface, 'utf8')
-  const head = Buffer.alloc(6)
-  head.writeUInt8(CONTRACT_HELLO_FORMAT, 0)
-  head.writeUInt8(reply ? 1 : 0, 1)
-  head.writeUInt32BE(name.length, 2)
-  const version = Buffer.alloc(4)
-  version.writeUInt32BE(contract.version >>> 0, 0)
-  return Buffer.concat([head, name, version, contract.hash])
+// Handshake: [u32 interface_id][u32 sender_id][u32 version][u64 contract_hash], big-endian
+function encodeHandshake(interfaceId, senderId, version, hash) {
+  const buf = Buffer.alloc(20)
+  buf.writeUInt32BE(interfaceId >>> 0, 0)
+  buf.writeUInt32BE(senderId >>> 0, 4)
+  buf.writeUInt32BE(version >>> 0, 8)
+  buf.writeBigUInt64BE(hash, 12)
+  return buf
 }
 
-function decodeContractHello(payload) {
-  if (payload.length < 6 || payload.readUInt8(0) !== CONTRACT_HELLO_FORMAT) return null
-  const reply = (payload.readUInt8(1) & 1) !== 0
-  const len = payload.readUInt32BE(2)
-  if (payload.length < 6 + len + 4 + 32) return null
-  const name = payload.subarray(6, 6 + len).toString('utf8')
-  const version = payload.readUInt32BE(6 + len)
-  const hash = Buffer.from(payload.subarray(10 + len, 42 + len))
-  return { interface: name, version, hash, reply }
+function decodeHandshake(payload) {
+  if (payload.length < 20) return null
+  return {
+    interfaceId: payload.readUInt32BE(0),
+    senderId: payload.readUInt32BE(4),
+    version: payload.readUInt32BE(8),
+    hash: payload.readBigUInt64BE(12),
+  }
 }
 
-// UI'dan gelen link.contracts: [{interface, version, hash (hex)}]
-function planContracts(link) {
+// UI'dan gelen link.handshakes: [{interfaceId, interfaceName, localId, remoteId, version, hash (16 hex)}]
+// local = ajanın simüle ettiği bileşen, remote = test edilen gerçek bileşen
+function planHandshakes(link) {
   const out = []
-  for (const c of Array.isArray(link?.contracts) ? link.contracts : []) {
-    const hash = typeof c?.hash === 'string' && /^[0-9a-f]{64}$/i.test(c.hash) ? Buffer.from(c.hash, 'hex') : null
-    if (!hash || typeof c?.interface !== 'string') continue
-    out.push({ interface: c.interface, version: Number(c.version) || 0, hash })
+  for (const h of Array.isArray(link?.handshakes) ? link.handshakes : []) {
+    if (typeof h?.hash !== 'string' || !/^[0-9a-f]{16}$/i.test(h.hash)) continue
+    out.push({
+      interfaceId: Number(h.interfaceId) || 0, interfaceName: String(h.interfaceName ?? ''),
+      localId: Number(h.localId) || 0, remoteId: Number(h.remoteId) || 0,
+      version: Number(h.version) || 0, hash: BigInt(`0x${h.hash}`),
+    })
   }
   return out
 }
 
-const contractView = (c) => ({ version: c.version, hash: c.hash.toString('hex') })
+const handshakeView = (interfaceId, senderId, version, hash) => ({ interfaceId, senderId, version, hash: hash.toString(16).padStart(16, '0') })
 
-// Gelen hello'yu çözer, gerekiyorsa cevaplar ve sonucu yayınlar. Frame kuyruğuna girmez.
-function handleContractHello(runState, linkState, payload) {
-  const peer = decodeContractHello(payload)
+// Gerçek bileşenden gelen handshake'i üretilen koddaki sırayla kontrol eder. Frame kuyruğuna girmez.
+function handleHandshake(runState, linkState, payload) {
+  const peer = decodeHandshake(payload)
   if (!peer) return
-  const local = linkState.contracts.find((c) => c.interface === peer.interface)
-  if (local && !peer.reply) linkState.socket?.write(buildFrame(CONTRACT_HELLO_ID, encodeContractHello(local, true)))
-
-  const status = !local ? 'unknown_interface' : local.hash.equals(peer.hash) ? 'matched' : 'mismatched'
-  const previous = linkState.contractResults.get(peer.interface)
-  linkState.contractResults.set(peer.interface, status)
-  if (status === 'mismatched') runState.contractError = `${peer.interface} arayuz sozlesmesi uyusmuyor (${linkState.peerName || linkState.linkId})`
-  if (previous !== status) {
-    broadcastEvent('run.link.contract', {
-      runId: runState.runId, scenarioKey: runState.scenarioKey, linkId: linkState.linkId, peerName: linkState.peerName,
-      interface: peer.interface, status, local: local ? contractView(local) : null, peer: contractView(peer),
-    })
-  }
-  linkState.contractWaiters.get(peer.interface)?.()
+  const local = linkState.handshakes.find((h) => h.interfaceId === peer.interfaceId)
+  const status = !local ? 'wrong_interface'
+    : peer.senderId !== local.remoteId ? 'wrong_component'
+    : peer.version !== local.version ? 'version_mismatch'
+    : peer.hash !== local.hash ? 'contract_mismatch'
+    : 'ok'
+  if (status !== 'ok') runState.handshakeError = `Handshake basarisiz (${linkState.peerName || linkState.linkId}): ${status}`
+  broadcastEvent('run.link.handshake', {
+    runId: runState.runId, scenarioKey: runState.scenarioKey, linkId: linkState.linkId, peerName: linkState.peerName,
+    interfaceId: peer.interfaceId, interfaceName: local?.interfaceName ?? '', status,
+    expected: local ? handshakeView(local.interfaceId, local.remoteId, local.version, local.hash) : null,
+    peer: handshakeView(peer.interfaceId, peer.senderId, peer.version, peer.hash),
+  })
+  if (local) linkState.handshakeWaiters.get(local.interfaceId)?.()
+  // Hata varsa diğer beklemeler de bitsin (run zaten düşecek)
+  if (status !== 'ok') for (const done of [...linkState.handshakeWaiters.values()]) done()
 }
 
-// Link açılınca her sözleşme için hello gönderir, cevapları CONTRACT_TIMEOUT_MS kadar bekler.
-// Cevap gelmezse no_response yayınlanır ve run sürer (karşı taraf Permissive ya da eski kod olabilir).
-async function checkContracts(runState, linkState) {
-  await Promise.all(linkState.contracts.map((contract) => new Promise((resolve) => {
+// Link açılınca her arayüz için handshake gönderir ve bileşeninkini HANDSHAKE_TIMEOUT_MS kadar bekler.
+// Gelmezse no_response yayınlanır ve run sürer (bileşen handshake'siz eski kod olabilir).
+async function exchangeHandshakes(runState, linkState) {
+  await Promise.all(linkState.handshakes.map((h) => new Promise((resolve) => {
+    let finished = false
     const done = () => {
+      if (finished) return
+      finished = true
       clearTimeout(timer)
-      linkState.contractWaiters.delete(contract.interface)
+      linkState.handshakeWaiters.delete(h.interfaceId)
       resolve()
     }
     const timer = setTimeout(() => {
-      linkState.contractWaiters.delete(contract.interface)
-      broadcastEvent('run.link.contract', {
+      broadcastEvent('run.link.handshake', {
         runId: runState.runId, scenarioKey: runState.scenarioKey, linkId: linkState.linkId, peerName: linkState.peerName,
-        interface: contract.interface, status: 'no_response', local: contractView(contract), peer: null,
+        interfaceId: h.interfaceId, interfaceName: h.interfaceName, status: 'no_response',
+        expected: handshakeView(h.interfaceId, h.remoteId, h.version, h.hash), peer: null,
       })
-      resolve()
-    }, CONTRACT_TIMEOUT_MS)
-    linkState.contractWaiters.set(contract.interface, done)
-    // Hello bağlantı anında zaten geldiyse beklemeye gerek yok
-    if (linkState.contractResults.has(contract.interface)) return done()
-    linkState.socket.write(buildFrame(CONTRACT_HELLO_ID, encodeContractHello(contract, false)))
+      done()
+    }, HANDSHAKE_TIMEOUT_MS)
+    linkState.handshakeWaiters.set(h.interfaceId, done)
+    linkState.socket.write(buildFrame(HANDSHAKE_ID, encodeHandshake(h.interfaceId, h.localId, h.version, h.hash)))
   })))
 }
 
@@ -332,7 +335,7 @@ function createFrameReader(socket, linkState) {
       const size = buf.readUInt32BE(2)
       if (buf.length < 6 + size) break
       const payload = buf.subarray(6, 6 + size)
-      if (type === CONTRACT_HELLO_ID && linkState.onContractHello) linkState.onContractHello(payload)
+      if (type === HANDSHAKE_ID && linkState.onHandshake) linkState.onHandshake(payload)
       else queue.push({ type, payload })
       buf = buf.subarray(6 + size)
     }
@@ -488,9 +491,9 @@ async function executeRun(runId) {
     for (const link of links) {
       const linkState = {
         linkId: link.linkId, peerName: link.peerName, socket: null, server: null, frameReader: null,
-        contracts: planContracts(link), contractResults: new Map(), contractWaiters: new Map(),
+        handshakes: planHandshakes(link), handshakeWaiters: new Map(),
       }
-      linkState.onContractHello = (payload) => handleContractHello(runState, linkState, payload)
+      linkState.onHandshake = (payload) => handleHandshake(runState, linkState, payload)
       runState.links.set(link.linkId, linkState)
     }
     await Promise.all(links.map(async (link) => {
@@ -501,15 +504,15 @@ async function executeRun(runId) {
         throw new Error(`${label} linki acilamadi: ${err instanceof Error ? err.message : err}`)
       }
       broadcastEvent('run.link.connected', { runId, scenarioKey, linkId: link.linkId, peerName: link.peerName })
-      await checkContracts(runState, runState.links.get(link.linkId))
+      await exchangeHandshakes(runState, runState.links.get(link.linkId))
     }))
-    if (runState.contractError) throw new Error(runState.contractError)
+    if (runState.handshakeError) throw new Error(runState.handshakeError)
     const defaultLinkId = links[0].linkId
     broadcastEvent('run.started', { runId, stepCount: steps.length, scenarioKey, linkCount: links.length })
 
     for (const step of steps) {
       if (runState.stopRequested) throw new Error('Run durduruldu')
-      if (runState.contractError) throw new Error(runState.contractError)
+      if (runState.handshakeError) throw new Error(runState.handshakeError)
       const stepId = String(step?.stepId ?? '')
       const direction = step?.direction === 'IN' ? 'IN' : 'OUT'
       const messageId = Number(step?.messageId)
