@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+
+      - name: Check that the tag matches the package versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"   # v0.1.0-rc.1 → 0.1.0
+          for pkg in frontend mcp-server test-agent; do
+            v=$(node -p "require('./$pkg/package.json').version")
+            if [ "$v" != "$base" ]; then
+              echo "::error::$pkg/package.json is $v, tag is $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+
+      - name: Build MCP package
+        working-directory: mcp-server
+        run: |
+          npm ci
+          npm run build
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          base="${GITHUB_REF_NAME#v}"
+          base="${base%%-*}"
+          awk -v ver="$base" '
+            /^## \[/ { if (found) exit; if (index($0, "[" ver "]")) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $base"
+            exit 1
+          fi
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Yazit $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            $flags \
+            mcp-server/dist/yazit-mcp.tgz \
+            mcp-server/dist/yazit-mcp.zip
