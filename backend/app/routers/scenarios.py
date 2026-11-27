@@ -163,7 +163,7 @@ def list_entries(
 
 @router.post("/components/{component_id}/scenario-entries/", response_model=ScenarioEntryOut,
              status_code=status.HTTP_201_CREATED)
-def link_system_scenario(
+def link_scenario(
     project_id: int,
     component_id: int,
     body: ScenarioEntryCreate,
@@ -173,8 +173,9 @@ def link_system_scenario(
     _assert_member(project_id, current_user, db)
     _get_component_or_404(component_id, project_id, db)
     sc = _get_scenario_or_404(body.scenario_id, project_id, db)
-    if sc.kind != ScenarioKind.SYSTEM:
-        raise HTTPException(status_code=422, detail="Yalnızca sistem senaryoları karta bağlanabilir")
+    if sc.kind == ScenarioKind.COMPONENT and sc.component_id != component_id:
+        # IN/OUT yönleri sahibine göre yazıldığı için başka kartta anlamsız
+        raise HTTPException(status_code=422, detail="Bileşen senaryosu yalnızca kendi bileşeninin kartına eklenebilir")
     if db.query(ComponentScenarioEntry).filter(
         ComponentScenarioEntry.component_id == component_id,
         ComponentScenarioEntry.scenario_id == sc.id,
@@ -229,9 +230,5 @@ def remove_entry(
     ).first()
     if not entry:
         raise HTTPException(status_code=404, detail="Senaryo girişi bulunamadı")
-    sc = entry.scenario
-    if sc.kind == ScenarioKind.COMPONENT:
-        db.delete(sc)  # bileşen senaryosu yalnızca bu kartta yaşar
-    else:
-        db.delete(entry)  # sistem senaryosu yerinde kalır, yalnızca bağlantı kalkar
+    db.delete(entry)  # senaryo kütüphanede kalır, yalnızca karttaki bağlantı kalkar
     db.commit()
