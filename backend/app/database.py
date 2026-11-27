@@ -1,7 +1,10 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-DATABASE_URL = "sqlite:///./idl.db"
+# Testler ve betikler geçici bir veritabanı verebilir
+DATABASE_URL = os.getenv("YAZIT_DATABASE_URL", "sqlite:///./idl.db")
 
 engine = create_engine(
     DATABASE_URL,
