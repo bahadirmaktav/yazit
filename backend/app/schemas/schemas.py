@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, field_serializer, field_validator
@@ -21,6 +22,38 @@ def _iso_utc(v: datetime) -> str:
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+USERNAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$"
+PASSWORD_MIN = 8
+PASSWORD_MAX = 128
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+
+    @field_validator("username")
+    @classmethod
+    def _username(cls, v: str) -> str:
+        v = v.strip()
+        if not re.match(USERNAME_PATTERN, v):
+            raise ValueError(
+                "Kullanıcı adı 3–32 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi içerebilir "
+                "ve harf ya da rakamla başlamalı"
+            )
+        return v
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, v: str) -> str:
+        if not PASSWORD_MIN <= len(v) <= PASSWORD_MAX:
+            raise ValueError(f"Parola {PASSWORD_MIN}–{PASSWORD_MAX} karakter olmalı")
+        return v
+
+
+class AuthConfig(BaseModel):
+    registration_enabled: bool
 
 
 class TokenResponse(BaseModel):

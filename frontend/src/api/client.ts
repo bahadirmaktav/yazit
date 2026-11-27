@@ -29,7 +29,10 @@ api.interceptors.response.use(
 export const authApi = {
   login: (username: string, password: string) =>
     api.post<{ access_token: string }>('/auth/login', { username, password }),
-  me: () => api.get<User>('/auth/me'),
+  register: (username: string, password: string) =>
+    api.post<{ access_token: string }>('/auth/register', { username, password }),
+  config: () => api.get<{ registration_enabled: boolean }>('/auth/config'),
+  me:() => api.get<User>('/auth/me'),
 }
 
 /** Kişisel erişim token'ları (MCP sunucusu için) — yalnızca oturum JWT'siyle yönetilir. */
