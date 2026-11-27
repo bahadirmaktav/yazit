@@ -58,6 +58,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "Yazit $GITHUB_REF_NAME" \
             --notes-file notes.md \
+            --draft \
             $flags \
             mcp-server/dist/yazit-mcp.tgz \
             mcp-server/dist/yazit-mcp.zip
