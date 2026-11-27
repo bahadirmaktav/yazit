@@ -289,7 +289,7 @@ export default function ProjectEditor() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="relative"><Logo size="sm" /></div>
+        <div className="relative"><Logo size="sm" to="/projects" /></div>
         <span className="relative h-5 w-px bg-white/20" />
         <nav className="relative flex items-center gap-1.5 text-sm min-w-0">
           <button onClick={() => navigate('/projects')} className="text-white/60 hover:text-white transition-colors">

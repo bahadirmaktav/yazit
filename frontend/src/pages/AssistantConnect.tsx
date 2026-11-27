@@ -130,7 +130,7 @@ export default function AssistantConnect() {
         </div>
         <div className="relative max-w-4xl mx-auto px-6">
           <header className="h-16 flex items-center justify-between">
-            <Logo size="md" />
+            <Logo size="md" to="/projects" />
             <Link to="/projects" className="inline-flex items-center gap-1.5 text-sm text-white/75 hover:text-white transition-colors">
               <ArrowLeft size={15} /> Projeler
             </Link>

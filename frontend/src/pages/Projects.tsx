@@ -257,7 +257,7 @@ export default function Projects() {
         <div className="relative max-w-6xl mx-auto px-6">
           {/* Üst çubuk */}
           <header className="h-16 flex items-center justify-between">
-            <Logo size="md" />
+            <Logo size="md" to="/projects" />
             <div className="flex items-center gap-2">
             <Link
               to="/assistant"
