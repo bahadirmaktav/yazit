@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
 from app.models.models import CustomTypeKind, MessageDirection, ScenarioKind
@@ -90,6 +91,10 @@ class InterfaceOut(BaseModel):
     name: str
     component_a_id: int
     component_b_id: int
+    # En son kaydedilmiş versiyon numarası (hiç yoksa None)
+    latest_version: Optional[int] = None
+    # Güncel hal en son versiyondan farklı mı (hiç versiyon yoksa True)
+    has_draft_changes: bool = True
 
     model_config = {"from_attributes": True}
 
@@ -276,3 +281,91 @@ class ScenarioEntryOut(BaseModel):
     order: int
 
     model_config = {"from_attributes": True}
+
+
+# ---------------------------------------------------------------------------
+# Versiyonlama
+# ---------------------------------------------------------------------------
+
+class InterfaceVersionCreate(BaseModel):
+    number: Optional[int] = None   # boşsa son + 1
+    note: str = ""
+
+
+class InterfaceVersionOut(BaseModel):
+    id: int
+    interface_id: int
+    number: int
+    contract_hash: str
+    note: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class InterfaceVersionDetail(InterfaceVersionOut):
+    contract: Dict[str, Any]
+
+
+class ContractChange(BaseModel):
+    kind: str      # added | removed | changed
+    target: str    # interface | component | service | message | type
+    name: str
+    detail: str = ""
+
+
+class ContractIssue(BaseModel):
+    level: str     # error | warning
+    path: str
+    message: str
+
+
+class AffectedInterface(BaseModel):
+    id: int
+    name: str
+    types: List[str]
+
+
+class InterfaceDraftOut(BaseModel):
+    has_changes: bool
+    latest_version: Optional[int]
+    suggested_number: int
+    contract_hash: str
+    changes: List[ContractChange]
+    issues: List[ContractIssue]
+    affected_interfaces: List[AffectedInterface]
+
+
+class ProjectReleaseCreate(BaseModel):
+    name: str
+    note: str = ""
+
+
+class ProjectReleaseUpdate(BaseModel):
+    name: Optional[str] = None
+    note: Optional[str] = None
+
+
+class ReleaseEntryOut(BaseModel):
+    interface_id: int
+    interface_version_id: int
+    number: int
+
+
+class ReleaseEntryIn(BaseModel):
+    interface_id: int
+    interface_version_id: Optional[int] = None   # None → arayüzü sürümden çıkar
+
+
+class ReleaseEntriesUpdate(BaseModel):
+    entries: List[ReleaseEntryIn]
+
+
+class ProjectReleaseOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    note: str
+    created_at: datetime
+    updated_at: datetime
+    entries: List[ReleaseEntryOut]

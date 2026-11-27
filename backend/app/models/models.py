@@ -1,7 +1,9 @@
 import enum
+from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, Column, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+    Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint,
+    event, func, select,
 )
 from sqlalchemy.orm import relationship
 
@@ -70,6 +72,8 @@ class Project(Base):
                                 cascade="all, delete-orphan")
     test_scenarios = relationship("TestScenario", back_populates="project",
                                   cascade="all, delete-orphan")
+    releases       = relationship("ProjectRelease", back_populates="project",
+                                  cascade="all, delete-orphan")
 
 
 class ProjectMembership(Base):
@@ -123,6 +127,11 @@ class Interface(Base):
     component_b = relationship("Component", foreign_keys=[component_b_id])
     services    = relationship("Service",   back_populates="interface",
                                cascade="all, delete-orphan")
+    versions    = relationship("InterfaceVersion", back_populates="interface",
+                               cascade="all, delete-orphan",
+                               order_by="InterfaceVersion.number")
+    release_entries = relationship("ProjectReleaseEntry", back_populates="interface",
+                                   cascade="all, delete-orphan")
 
 
 # ---------------------------------------------------------------------------
@@ -267,3 +276,97 @@ class ComponentScenarioEntry(Base):
 
     component = relationship("Component",    back_populates="scenario_entries")
     scenario  = relationship("TestScenario", back_populates="entries")
+
+
+# ---------------------------------------------------------------------------
+# Versiyonlama
+# ---------------------------------------------------------------------------
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class InterfaceVersion(Base):
+    """Bir arayüzün kaydedilmiş (dondurulmuş) sözleşmesi."""
+    __tablename__ = "interface_versions"
+
+    id            = Column(Integer, primary_key=True, index=True)
+    interface_id  = Column(Integer, ForeignKey("interfaces.id"), nullable=False, index=True)
+    number        = Column(Integer, nullable=False)
+    # build_contract() çıktısı (kanonik JSON)
+    contract      = Column(Text, nullable=False)
+    contract_hash = Column(String, nullable=False)
+    note          = Column(String, nullable=False, default="")
+    created_at    = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (UniqueConstraint("interface_id", "number"),)
+
+    interface  = relationship("Interface", back_populates="versions")
+    created_by = relationship("User")
+    release_entries = relationship("ProjectReleaseEntry", back_populates="interface_version",
+                                   cascade="all, delete-orphan")
+
+
+class ProjectRelease(Base):
+    """Kullanıcının adlandırdığı proje sürümü: her arayüz için seçilmiş bir versiyon."""
+    __tablename__ = "project_releases"
+
+    id         = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    name       = Column(String, nullable=False)
+    note       = Column(String, nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    project = relationship("Project", back_populates="releases")
+    entries = relationship("ProjectReleaseEntry", back_populates="release",
+                           cascade="all, delete-orphan")
+
+
+class ProjectReleaseEntry(Base):
+    __tablename__ = "project_release_entries"
+
+    id                   = Column(Integer, primary_key=True, index=True)
+    release_id           = Column(Integer, ForeignKey("project_releases.id"), nullable=False, index=True)
+    interface_id         = Column(Integer, ForeignKey("interfaces.id"), nullable=False)
+    interface_version_id = Column(Integer, ForeignKey("interface_versions.id"), nullable=False)
+
+    __table_args__ = (UniqueConstraint("release_id", "interface_id"),)
+
+    release           = relationship("ProjectRelease", back_populates="entries")
+    interface         = relationship("Interface", back_populates="release_entries")
+    interface_version = relationship("InterfaceVersion", back_populates="release_entries")
+
+
+# ---------------------------------------------------------------------------
+# Mesaj ID'leri tekrar kullanılmaz
+# ---------------------------------------------------------------------------
+# Mesaj ID'si wire'daki msg_type'tır ve snapshot'larda saklanır. SQLite (AUTOINCREMENT
+# olmadan) en büyük ID silinince onu yeniden verebilir; bu sayaç bunu engeller.
+
+class IdCounter(Base):
+    __tablename__ = "id_counters"
+
+    name  = Column(String, primary_key=True)
+    value = Column(Integer, nullable=False, default=0)
+
+
+@event.listens_for(Message, "before_insert")
+def _assign_message_id(mapper, connection, target):  # noqa: ARG001
+    if target.id is not None:
+        return
+    used = connection.execute(
+        select(IdCounter.value).where(IdCounter.name == "messages")
+    ).scalar()
+    current_max = connection.execute(select(func.max(Message.id))).scalar() or 0
+    new_id = max(used or 0, current_max) + 1
+    target.id = new_id
+    if used is None:
+        connection.execute(IdCounter.__table__.insert().values(name="messages", value=new_id))
+    else:
+        connection.execute(
+            IdCounter.__table__.update().where(IdCounter.name == "messages").values(value=new_id)
+        )

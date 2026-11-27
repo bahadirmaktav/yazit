@@ -7,6 +7,7 @@ from app.auth.jwt import get_current_user
 from app.database import get_db
 from app.models.models import Interface, ProjectMembership, User
 from app.schemas.schemas import InterfaceCreate, InterfaceOut, InterfaceUpdate
+from app.versioning.service import interface_out, project_custom_types
 
 router = APIRouter(prefix="/projects/{project_id}/interfaces", tags=["interfaces"])
 
@@ -39,7 +40,9 @@ def list_interfaces(
     current_user: User = Depends(get_current_user),
 ):
     _assert_member(project_id, current_user, db)
-    return db.query(Interface).filter(Interface.project_id == project_id).all()
+    custom_types = project_custom_types(project_id, db)
+    return [interface_out(i, custom_types)
+            for i in db.query(Interface).filter(Interface.project_id == project_id).all()]
 
 
 @router.post("/", response_model=InterfaceOut, status_code=status.HTTP_201_CREATED)
@@ -59,7 +62,7 @@ def create_interface(
     db.add(iface)
     db.commit()
     db.refresh(iface)
-    return iface
+    return interface_out(iface, project_custom_types(project_id, db))
 
 
 @router.get("/{interface_id}", response_model=InterfaceOut)
@@ -70,7 +73,8 @@ def get_interface(
     current_user: User = Depends(get_current_user),
 ):
     _assert_member(project_id, current_user, db)
-    return _get_interface_or_404(interface_id, project_id, db)
+    return interface_out(_get_interface_or_404(interface_id, project_id, db),
+                         project_custom_types(project_id, db))
 
 
 @router.patch("/{interface_id}", response_model=InterfaceOut)
@@ -87,7 +91,7 @@ def update_interface(
         iface.name = body.name
     db.commit()
     db.refresh(iface)
-    return iface
+    return interface_out(iface, project_custom_types(project_id, db))
 
 
 @router.delete("/{interface_id}", status_code=status.HTTP_204_NO_CONTENT)

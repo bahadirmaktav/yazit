@@ -4,7 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
 from app.routers import (
-    auth, codegen, components, interfaces, messages, parameters, projects, scenarios, services, types,
+    auth, codegen, components, interfaces, messages, parameters, projects, releases, scenarios,
+    services, types, versions,
 )
 
 # Tabloları oluştur (SQLite — migration gerekmez)
@@ -22,6 +23,17 @@ def _add_missing_columns() -> None:
 
 
 _add_missing_columns()
+
+
+def _seed_id_counters() -> None:
+    """Mesaj ID sayacını mevcut en büyük ID ile başlat (ID'ler tekrar kullanılmasın)."""
+    with engine.begin() as conn:
+        if conn.execute(text("SELECT 1 FROM id_counters WHERE name = 'messages'")).first() is None:
+            current = conn.execute(text("SELECT COALESCE(MAX(id), 0) FROM messages")).scalar()
+            conn.execute(text("INSERT INTO id_counters (name, value) VALUES ('messages', :v)"), {"v": current})
+
+
+_seed_id_counters()
 
 app = FastAPI(title="IDL API", version="0.1.0")
 
@@ -43,6 +55,8 @@ app.include_router(parameters.router)
 app.include_router(types.router)
 app.include_router(codegen.router)
 app.include_router(scenarios.router)
+app.include_router(versions.router)
+app.include_router(releases.router)
 
 
 @app.get("/health")
