@@ -20,7 +20,7 @@ from jinja2 import Environment, StrictUndefined
 
 from app.models.models import (
     Component, CustomType, CustomTypeKind, Interface,
-    Message, MessageDirection, Parameter, Project, Service,
+    Message, MessageDirection, Parameter, Project, Service, TypeField,
 )
 
 # ---------------------------------------------------------------------------
@@ -70,114 +70,139 @@ def is_primitive(type_name: str) -> bool:
     return type_name in PRIMITIVES
 
 
+def value_cpp_type(type_name: str, collection_kind: Optional[str], array_size: Optional[int]) -> str:
+    """Bir parametrenin/struct alanının tam C++ tipi (koleksiyon dahil)."""
+    t = to_cpp(type_name)
+    if collection_kind == "list":
+        return f"std::vector<{t}>"
+    if collection_kind == "array":
+        return f"std::array<{t}, {array_size}>"
+    return t
+
+
 def cpp_param(p: Parameter) -> str:
     """Fonksiyon parametresi olarak C++ string üretir."""
-    if p.collection_kind == "list":
-        return f"const std::vector<{to_cpp(p.type_name)}>& {p.name}"
-    if p.collection_kind == "array":
-        return f"const std::array<{to_cpp(p.type_name)}, {p.array_size}>& {p.name}"
-    cpp_t = to_cpp(p.type_name)
-    if cpp_t == "std::string":
-        return f"const std::string& {p.name}"
-    if is_primitive(p.type_name):
-        return f"{cpp_t} {p.name}"
-    return f"const {p.type_name}& {p.name}"
+    full = value_cpp_type(p.type_name, p.collection_kind, p.array_size)
+    if p.collection_kind is None and is_primitive(p.type_name) and p.type_name != "string":
+        return f"{full} {p.name}"
+    return f"const {full}& {p.name}"
 
 
-def _scalar_serialize(
+def _join(lines: List[str], indent: int) -> str:
+    """Çok satırlı çıktıyı, şablondaki ilk satırın girintisine hizalar."""
+    return ("\n" + " " * indent).join(lines)
+
+
+# --- Serialize ---------------------------------------------------------------
+
+def _write_scalar(
     type_name: str,
-    var_name: str,
+    value: str,
+    buf: str,
     custom_type_kinds: Dict[str, str],
     custom_type_bases: Dict[str, str],
 ) -> str:
-    """Tek bir skalar değeri payload'a serialize eden satır."""
-    t = type_name
-    n = var_name
-    if t == "bool":
-        return f"payload.push_back({n} ? 1 : 0);"
-    if t == "string":
-        return (
-            f"{{\n"
-            f"    write_be(payload, static_cast<uint32_t>({n}.size()));\n"
-            f"    payload.insert(payload.end(), {n}.begin(), {n}.end());\n"
-            f"}}"
-        )
-    kind = custom_type_kinds.get(t)
-    if kind == "ENUM":
-        base = custom_type_bases.get(t, "uint8_t")
-        return f"write_be(payload, static_cast<{base}>({n}));"
-    return f"write_be(payload, {n});"
+    """Tek bir skalar değeri buffer'a yazan satır."""
+    if type_name == "bool":
+        return f"write_bool({buf}, {value});"
+    if type_name == "string":
+        return f"write_string({buf}, {value});"
+    if custom_type_kinds.get(type_name) == "ENUM":
+        base = custom_type_bases.get(type_name, "uint8_t")
+        return f"write_be({buf}, static_cast<{base}>({value}));"
+    # Primitifler + struct/bitfield (Types.hpp'deki write_be overload'ları)
+    return f"write_be({buf}, {value});"
 
+
+def _write_lines(
+    type_name: str,
+    collection_kind: Optional[str],
+    value: str,
+    buf: str,
+    custom_type_kinds: Dict[str, str],
+    custom_type_bases: Dict[str, str],
+) -> List[str]:
+    """Skalar / list / array bir değeri buffer'a yazan satırlar."""
+    if collection_kind in ("list", "array"):
+        elem = _write_scalar(type_name, "_e", buf, custom_type_kinds, custom_type_bases)
+        lines = []
+        if collection_kind == "list":
+            lines.append(f"write_be({buf}, static_cast<uint32_t>({value}.size()));")
+        lines.append(f"for (const auto& _e : {value}) {elem}")
+        return lines
+    return [_write_scalar(type_name, value, buf, custom_type_kinds, custom_type_bases)]
+
+
+# --- Deserialize -------------------------------------------------------------
+# Tüm read_* fonksiyonları offset'i referansla alır ve okuduğu kadar ilerletir;
+# bu yüzden üretilen kodda elle "off += sizeof(...)" yazılmaz.
+
+def _read_scalar(
+    type_name: str,
+    off: str,
+    custom_type_kinds: Dict[str, str],
+    custom_type_bases: Dict[str, str],
+) -> str:
+    """Tek bir skalar değeri okuyan ifade (offset'i ilerletir)."""
+    if type_name == "bool":
+        return f"read_bool(data, {off})"
+    if type_name == "string":
+        return f"read_string(data, {off})"
+    kind = custom_type_kinds.get(type_name)
+    if kind in ("STRUCT", "BITFIELD"):
+        return f"read_{type_name}(data, {off})"
+    if kind == "ENUM":
+        base = custom_type_bases.get(type_name, "uint8_t")
+        return f"static_cast<{type_name}>(read_be<{base}>(data, {off}))"
+    return f"read_be<{to_cpp(type_name)}>(data, {off})"
+
+
+def _read_lines(
+    type_name: str,
+    collection_kind: Optional[str],
+    array_size: Optional[int],
+    target: str,
+    off: str,
+    declare: bool,
+    custom_type_kinds: Dict[str, str],
+    custom_type_bases: Dict[str, str],
+) -> List[str]:
+    """Skalar / list / array bir değeri 'target'a okuyan satırlar.
+
+    declare=True ise target yeni bir yerel değişken olarak tanımlanır (mesaj
+    parametreleri), aksi halde var olan bir alana atanır (struct alanları).
+    """
+    elem = _read_scalar(type_name, off, custom_type_kinds, custom_type_bases)
+    full = value_cpp_type(type_name, collection_kind, array_size)
+
+    if collection_kind == "list":
+        lines = [f"{full} {target};"] if declare else []
+        lines.append(f"for (uint32_t _i = 0, _n = read_be<uint32_t>(data, {off}); _i < _n; ++_i)")
+        lines.append(f"    {target}.push_back({elem});")
+        return lines
+    if collection_kind == "array":
+        lines = [f"{full} {target}{{}};"] if declare else []
+        lines.append(f"for (auto& _e : {target}) _e = {elem};")
+        return lines
+    if declare:
+        return [f"{full} {target} = {elem};"]
+    return [f"{target} = {elem};"]
+
+
+# --- Jinja filter'ları için sarmalayıcılar -----------------------------------
 
 def serialize_expr(
     p: Parameter,
     custom_type_kinds: Dict[str, str] = {},
     custom_type_bases: Dict[str, str] = {},
+    indent: int = 4,
 ) -> str:
-    """Parametreyi payload'a serialize eden kod satırları."""
-    if p.collection_kind == "list":
-        elem_ser = _scalar_serialize(p.type_name, "elem", custom_type_kinds, custom_type_bases)
-        return (
-            f"write_be(payload, static_cast<uint32_t>({p.name}.size()));\n"
-            f"    for (const auto& elem : {p.name}) {{ {elem_ser} }}"
-        )
-    if p.collection_kind == "array":
-        elem_ser = _scalar_serialize(p.type_name, "elem", custom_type_kinds, custom_type_bases)
-        return f"for (const auto& elem : {p.name}) {{ {elem_ser} }}"
-    return _scalar_serialize(p.type_name, p.name, custom_type_kinds, custom_type_bases)
-
-
-def _scalar_deserialize_decl(
-    type_name: str,
-    offset_var: str,
-    custom_type_kinds: Dict[str, str],
-    custom_type_bases: Dict[str, str],
-) -> str:
-    """'elem' değişkenini tanımlayıp payload'dan okuyan satır (list döngüleri için)."""
-    t = type_name
-    cpp_t = to_cpp(t)
-    ov = offset_var
-    if t == "bool":
-        return f"bool elem = data[{ov}++] != 0;"
-    if t == "string":
-        return (
-            f"uint32_t _elem_len = read_be<uint32_t>(data, {ov}); {ov} += sizeof(uint32_t);\n"
-            f"        std::string elem(data.begin() + {ov}, data.begin() + {ov} + _elem_len);\n"
-            f"        {ov} += _elem_len;"
-        )
-    kind = custom_type_kinds.get(t)
-    if kind in ("STRUCT", "BITFIELD"):
-        return f"{cpp_t} elem = read_{cpp_t}(data, {ov});"
-    if kind == "ENUM":
-        base = custom_type_bases.get(t, "uint8_t")
-        return f"{cpp_t} elem = static_cast<{cpp_t}>(read_be<{base}>(data, {ov})); {ov} += sizeof({base});"
-    return f"{cpp_t} elem = read_be<{cpp_t}>(data, {ov}); {ov} += sizeof({cpp_t});"
-
-
-def _scalar_deserialize_assign(
-    type_name: str,
-    offset_var: str,
-    custom_type_kinds: Dict[str, str],
-    custom_type_bases: Dict[str, str],
-) -> str:
-    """Mevcut 'elem' değişkenine payload'dan değer atayan satır (array döngüleri için)."""
-    t = type_name
-    cpp_t = to_cpp(t)
-    ov = offset_var
-    if t == "bool":
-        return f"elem = data[{ov}++] != 0;"
-    if t == "string":
-        return (
-            f"{{ uint32_t _elen = read_be<uint32_t>(data, {ov}); {ov} += 4;\n"
-            f"          elem.assign(data.begin() + {ov}, data.begin() + {ov} + _elen); {ov} += _elen; }}"
-        )
-    kind = custom_type_kinds.get(t)
-    if kind in ("STRUCT", "BITFIELD"):
-        return f"elem = read_{cpp_t}(data, {ov});"
-    if kind == "ENUM":
-        base = custom_type_bases.get(t, "uint8_t")
-        return f"elem = static_cast<{cpp_t}>(read_be<{base}>(data, {ov})); {ov} += sizeof({base});"
-    return f"elem = read_be<{cpp_t}>(data, {ov}); {ov} += sizeof({cpp_t});"
+    """Mesaj parametresini 'payload'a yazan kod satırları."""
+    return _join(
+        _write_lines(p.type_name, p.collection_kind, p.name, "payload",
+                     custom_type_kinds, custom_type_bases),
+        indent,
+    )
 
 
 def deserialize_expr(
@@ -185,50 +210,41 @@ def deserialize_expr(
     custom_type_kinds: Dict[str, str] = {},
     custom_type_bases: Dict[str, str] = {},
     offset_var: str = "_off",
+    indent: int = 12,
 ) -> str:
-    """Payload'dan parametreyi deserialize eden kod satırları."""
-    t = p.type_name
-    cpp_t = to_cpp(t)
-    n = p.name
-    ov = offset_var
+    """Mesaj parametresini payload'dan okuyup yerel değişken tanımlayan satırlar."""
+    return _join(
+        _read_lines(p.type_name, p.collection_kind, p.array_size, p.name, offset_var,
+                    True, custom_type_kinds, custom_type_bases),
+        indent,
+    )
 
-    if p.collection_kind == "list":
-        elem_decl = _scalar_deserialize_decl(t, ov, custom_type_kinds, custom_type_bases)
-        return (
-            f"uint32_t _{n}_size = read_be<uint32_t>(data, {ov}); {ov} += sizeof(uint32_t);\n"
-            f"    std::vector<{cpp_t}> {n}; {n}.reserve(_{n}_size);\n"
-            f"    for (uint32_t _i = 0; _i < _{n}_size; ++_i) {{\n"
-            f"        {elem_decl}\n"
-            f"        {n}.push_back(elem);\n"
-            f"    }}"
-        )
-    if p.collection_kind == "array":
-        elem_assign = _scalar_deserialize_assign(t, ov, custom_type_kinds, custom_type_bases)
-        return (
-            f"std::array<{cpp_t}, {p.array_size}> {n};\n"
-            f"    for (auto& elem : {n}) {{ {elem_assign} }}"
-        )
 
-    if t == "bool":
-        return f"bool {n} = data[{ov}++] != 0;"
-    if t == "string":
-        return (
-            f"uint32_t _{n}_len = read_be<uint32_t>(data, {ov}); {ov} += sizeof(uint32_t);\n"
-            f"std::string {n}(data.begin() + {ov}, data.begin() + {ov} + _{n}_len);\n"
-            f"{ov} += _{n}_len;"
-        )
-    kind = custom_type_kinds.get(t)
-    if kind in ("STRUCT", "BITFIELD"):
-        return f"{cpp_t} {n} = read_{cpp_t}(data, {ov});"
-    if kind == "ENUM":
-        base = custom_type_bases.get(t, "uint8_t")
-        return (
-            f"{cpp_t} {n} = static_cast<{cpp_t}>(read_be<{base}>(data, {ov}));\n"
-            f"    {ov} += sizeof({base});"
-        )
-    return (
-        f"{cpp_t} {n} = read_be<{cpp_t}>(data, {ov});\n"
-        f"    {ov} += sizeof({cpp_t});"
+def field_serialize(
+    f: TypeField,
+    custom_type_kinds: Dict[str, str] = {},
+    custom_type_bases: Dict[str, str] = {},
+    indent: int = 4,
+) -> str:
+    """Struct alanını 'v' buffer'ına yazan satırlar (Types.hpp)."""
+    return _join(
+        _write_lines(f.type_name, f.collection_kind, f"s.{f.name}", "v",
+                     custom_type_kinds, custom_type_bases),
+        indent,
+    )
+
+
+def field_deserialize(
+    f: TypeField,
+    custom_type_kinds: Dict[str, str] = {},
+    custom_type_bases: Dict[str, str] = {},
+    indent: int = 4,
+) -> str:
+    """Struct alanını payload'dan okuyan satırlar (Types.hpp)."""
+    return _join(
+        _read_lines(f.type_name, f.collection_kind, f.array_size, f"s.{f.name}", "off",
+                    False, custom_type_kinds, custom_type_bases),
+        indent,
     )
 
 
@@ -238,8 +254,12 @@ def deserialize_expr(
 
 _env = Environment(undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 _env.filters["cpp_param"]        = lambda p: cpp_param(p)
-_env.filters["serialize_expr"]   = lambda p: serialize_expr(p)    # overridden per-render in _build_file_dict
-_env.filters["deserialize_expr"] = lambda p: deserialize_expr(p)  # overridden per-render in _build_file_dict
+# serialize/deserialize filter'ları _build_file_dict'te custom tip bilgisiyle yeniden bağlanır
+_env.filters["serialize_expr"]    = lambda p: serialize_expr(p)
+_env.filters["deserialize_expr"]  = lambda p: deserialize_expr(p)
+_env.filters["field_serialize"]   = lambda f: field_serialize(f)
+_env.filters["field_deserialize"] = lambda f: field_deserialize(f)
+_env.filters["field_cpp_type"]    = lambda f: value_cpp_type(f.type_name, f.collection_kind, f.array_size)
 _env.filters["is_primitive"]     = lambda t: is_primitive(t)
 _env.filters["to_cpp"]           = lambda t: to_cpp(t)
 
@@ -251,6 +271,7 @@ _env.filters["to_cpp"]           = lambda t: to_cpp(t)
 _TYPES_HPP = """\
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -258,24 +279,16 @@ _TYPES_HPP = """\
 
 {% for ct in custom_types %}
 {% if ct.kind.value == "STRUCT" %}
-#pragma pack(push, 1)
 struct {{ ct.name }} {
     {% for f in ct.fields %}
-    {{ f.type_name | to_cpp }} {{ f.name }}{% if f.default_value %} = {{ f.default_value }}{% endif %};
+    {{ f | field_cpp_type }} {{ f.name }}{% if f.default_value %} = {{ f.default_value }}{% endif %};
     {% endfor %}
 };
-#pragma pack(pop)
 
 inline void write_be(std::vector<uint8_t>& v, const {{ ct.name }}& s)
 {
     {% for f in ct.fields %}
-    {% set f_kind = custom_type_kinds.get(f.type_name, '') %}
-    {% if f_kind == 'ENUM' %}
-    {% set f_base = custom_type_bases.get(f.type_name, 'uint8_t') %}
-    write_be(v, static_cast<{{ f_base }}>(s.{{ f.name }}));
-    {% else %}
-    write_be(v, s.{{ f.name }});
-    {% endif %}
+    {{ f | field_serialize }}
     {% endfor %}
 }
 
@@ -283,15 +296,7 @@ inline {{ ct.name }} read_{{ ct.name }}(const std::vector<uint8_t>& data, size_t
 {
     {{ ct.name }} s{};
     {% for f in ct.fields %}
-    {% set f_kind = custom_type_kinds.get(f.type_name, '') %}
-    {% if f_kind == 'STRUCT' or f_kind == 'BITFIELD' %}
-    s.{{ f.name }} = read_{{ f.type_name | to_cpp }}(data, off);
-    {% elif f_kind == 'ENUM' %}
-    {% set f_base = custom_type_bases.get(f.type_name, 'uint8_t') %}
-    s.{{ f.name }} = static_cast<{{ f.type_name | to_cpp }}>(read_be<{{ f_base }}>(data, off)); off += sizeof({{ f_base }});
-    {% else %}
-    s.{{ f.name }} = read_be<{{ f.type_name | to_cpp }}>(data, off); off += sizeof({{ f.type_name | to_cpp }});
-    {% endif %}
+    {{ f | field_deserialize }}
     {% endfor %}
     return s;
 }
@@ -328,7 +333,7 @@ inline void write_be(std::vector<uint8_t>& v, const {{ ct.name }}& bf)
 inline {{ ct.name }} read_{{ ct.name }}(const std::vector<uint8_t>& data, size_t& off)
 {
     {{ ct.name }} bf;
-    bf.raw = read_be<{{ base_cpp }}>(data, off); off += sizeof({{ base_cpp }});
+    bf.raw = read_be<{{ base_cpp }}>(data, off);
     return bf;
 }
 
@@ -436,19 +441,42 @@ private:
 _SERIALIZER_HPP = """\
 #pragma once
 
-#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 // Wire format serialization helpers.
-// All values are encoded big-endian on the wire; these functions work correctly
-// on both little-endian and big-endian hosts.
+//
+// All values are encoded big-endian on the wire. Integers are split into bytes
+// with shifts (never by copying their memory), so these helpers produce the same
+// bytes on little-endian and big-endian hosts.
+//
+// Every read_* function takes the offset by reference and advances it past the
+// value it read. Reading past the end of the payload throws DecodeError.
+
+class DecodeError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Throws DecodeError unless n more bytes are available at off.
+inline void ensure_available(const std::vector<uint8_t>& data, size_t off, size_t n)
+{
+    if (off > data.size() || data.size() - off < n)
+        throw DecodeError("payload too short");
+}
+
+// --- Write ---
 
 template <typename T>
 inline void write_be(std::vector<uint8_t>& v, T val)
 {
+    static_assert(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>,
+                  "write_be: use write_bool / write_string, or a Types.hpp overload");
     if constexpr (std::is_floating_point_v<T>) {
         using U = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
         U bits;
@@ -462,22 +490,57 @@ inline void write_be(std::vector<uint8_t>& v, T val)
     }
 }
 
-template <typename T>
-inline T read_be(const std::vector<uint8_t>& data, size_t off)
+inline void write_bool(std::vector<uint8_t>& v, bool val)
 {
+    v.push_back(val ? 1 : 0);
+}
+
+// 4-byte length prefix + raw characters.
+inline void write_string(std::vector<uint8_t>& v, const std::string& s)
+{
+    write_be(v, static_cast<uint32_t>(s.size()));
+    v.insert(v.end(), s.begin(), s.end());
+}
+
+// --- Read ---
+
+template <typename T>
+inline T read_be(const std::vector<uint8_t>& data, size_t& off)
+{
+    static_assert(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>,
+                  "read_be: use read_bool / read_string, or a Types.hpp read_* function");
     if constexpr (std::is_floating_point_v<T>) {
         using U = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
-        U bits = read_be<U>(data, off);
+        U bits = read_be<U>(data, off);  // advances off
         T result;
         std::memcpy(&result, &bits, sizeof(T));
         return result;
     } else {
+        ensure_available(data, off, sizeof(T));
         using U = std::make_unsigned_t<T>;
         U val = 0;
         for (size_t i = 0; i < sizeof(T); ++i)
-            val |= static_cast<U>(data[off + i]) << ((sizeof(T) - 1 - i) * 8);
+            val = static_cast<U>(val | (static_cast<U>(data[off + i]) << ((sizeof(T) - 1 - i) * 8)));
+        off += sizeof(T);
         return static_cast<T>(val);
     }
+}
+
+inline bool read_bool(const std::vector<uint8_t>& data, size_t& off)
+{
+    ensure_available(data, off, 1);
+    return data[off++] != 0;
+}
+
+// 4-byte length prefix + raw characters.
+inline std::string read_string(const std::vector<uint8_t>& data, size_t& off)
+{
+    uint32_t len = read_be<uint32_t>(data, off);
+    ensure_available(data, off, len);
+    auto first = data.begin() + static_cast<std::ptrdiff_t>(off);
+    std::string s(first, first + static_cast<std::ptrdiff_t>(len));
+    off += len;
+    return s;
 }
 """
 
@@ -522,20 +585,35 @@ void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 
 void {{ class_name }}::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
-    size_t _off = 0;
-    switch (msg_type) {
-    {% for msg in incoming_messages %}
-    case k{{ msg.name }}Id: {
-        {% for p in msg.raw_params %}
-        {{ p | deserialize_expr }}
+    {% if incoming_messages %}
+    {% if not (incoming_messages | selectattr('raw_params') | list) %}
+    (void)data;  // no incoming message on this service has parameters
+    {% endif %}
+    try {
+        switch (msg_type) {
+        {% for msg in incoming_messages %}
+        case k{{ msg.name }}Id: {
+            {% if msg.raw_params %}
+            size_t _off = 0;
+            {% for p in msg.raw_params %}
+            {{ p | deserialize_expr }}
+            {% endfor %}
+            {% endif %}
+            receiver_.on{{ msg.name }}({{ msg.raw_params | map(attribute='name') | join(", ") }});
+            break;
+        }
         {% endfor %}
-        receiver_.on{{ msg.name }}({{ msg.raw_params | map(attribute='name') | join(", ") }});
-        break;
+        default:
+            break;
+        }
+    } catch (const DecodeError&) {
+        // Truncated or malformed payload: drop the message.
     }
-    {% endfor %}
-    default:
-        break;
-    }
+    {% else %}
+    // This side receives no messages on this service.
+    (void)msg_type;
+    (void)data;
+    {% endif %}
 }
 """
 
@@ -722,8 +800,10 @@ def _build_file_dict(
 
     custom_type_kinds = {ct.name: ct.kind.value for ct in custom_types}
     custom_type_bases = {ct.name: to_cpp(ct.base_type or "uint8") for ct in custom_types}
-    _env.filters["serialize_expr"]   = lambda p: serialize_expr(p, custom_type_kinds, custom_type_bases)
-    _env.filters["deserialize_expr"] = lambda p: deserialize_expr(p, custom_type_kinds, custom_type_bases)
+    _env.filters["serialize_expr"]    = lambda p: serialize_expr(p, custom_type_kinds, custom_type_bases)
+    _env.filters["deserialize_expr"]  = lambda p: deserialize_expr(p, custom_type_kinds, custom_type_bases)
+    _env.filters["field_serialize"]   = lambda f: field_serialize(f, custom_type_kinds, custom_type_bases)
+    _env.filters["field_deserialize"] = lambda f: field_deserialize(f, custom_type_kinds, custom_type_bases)
 
     # BITFIELD tiplerindeki alanlar için bit offset ve mask hesapla
     bitfield_infos_map: Dict[int, List[BitfieldFieldInfo]] = {}

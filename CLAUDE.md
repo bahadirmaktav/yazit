@@ -152,7 +152,9 @@ Servis sınıfı her zaman `I{...}Sender`'ı extend eder ve constructor'da `ICha
 
 **Mesaj ID'si = DB'deki `message.id`** (`static constexpr uint16_t k{Msg}Id`). DB silinip yeniden kurulursa ID'ler değişir; daha önce üretilmiş kod ve export edilmiş senaryolar (`messageId`) uyumsuz hale gelir.
 
-Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` + uint reinterpret; string ve `list` 4-byte length prefix + içerik; `array` length prefix'siz sabit sayıda eleman; struct alanları tanım sırasıyla; enum/bitfield `base_type` olarak.
+Serialization: integer'lar byte-by-byte big-endian; float/double için `memcpy` + uint reinterpret; string ve `list` 4-byte length prefix + içerik; `array` length prefix'siz sabit sayıda eleman; struct alanları tanım sırasıyla (struct'lar `#pragma pack`'siz; alanlar mesaj parametreleriyle aynı yardımcılarla yazılır, bool/string/list/array dahil); enum/bitfield `base_type` olarak.
+
+`Serializer.hpp`'deki tüm `read_*` fonksiyonları (`read_be`, `read_bool`, `read_string`, Types.hpp'deki `read_{Type}`) offset'i `size_t&` ile alıp kendisi ilerletir — üretilen kodda elle `off += ...` yazılmaz. Okumalar `ensure_available` ile sınır kontrollüdür; kısa/bozuk payload `DecodeError` fırlatır, `handleRawMessage_` bunu yakalayıp mesajı düşürür. Python tarafında yazma/okuma satırları tek yerde üretilir: `_write_lines` / `_read_lines` (parametreler ve struct alanları ortak).
 
 ### comm-lib — IChannel Mimarisi
 
