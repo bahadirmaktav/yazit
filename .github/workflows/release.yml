@@ -1,15 +1,70 @@
 name: Release
 
+# Actions → Release → "Run workflow" (main). Hiçbir şey yayınlamaz: CI'ı koşar, MCP paketini derler ve
+# taslak bir GitHub Release açar. Tag (v<sürüm>) taslak GitHub'dan yayınlanınca oluşur.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check branch, versions, changelog and existing releases
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are made from main only, not $GITHUB_REF."
+            exit 1
+          fi
+          version=$(node -p "require('./frontend/package.json').version")
+          for pkg in mcp-server test-agent; do
+            v=$(node -p "require('./$pkg/package.json').version")
+            if [ "$v" != "$version" ]; then
+              echo "::error::Versions differ: frontend $version, $pkg $v."
+              exit 1
+            fi
+          done
+          api=$(sed -n 's/.*FastAPI(.*version="\([^"]*\)".*/\1/p' backend/app/main.py)
+          if [ "$api" != "$version" ]; then
+            echo "::error::Versions differ: frontend $version, backend/app/main.py $api."
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          fi
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::A release or draft named v$version already exists."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  mcp-package:
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,48 +72,55 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: mcp-server/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp
+          path: |
+            mcp-server/dist/yazit-mcp.tgz
+            mcp-server/dist/yazit-mcp.zip
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Check that the tag matches the package versions
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          base="${tag%%-*}"   # v0.1.0-rc.1 → 0.1.0
-          for pkg in frontend mcp-server test-agent; do
-            v=$(node -p "require('./$pkg/package.json').version")
-            if [ "$v" != "$base" ]; then
-              echo "::error::$pkg/package.json is $v, tag is $GITHUB_REF_NAME"
-              exit 1
-            fi
-          done
-
-      - name: Build MCP package
-        working-directory: mcp-server
-        run: |
-          npm ci
-          npm run build
-
+  # Yazma izni olan tek job: yayınlamaz, paketlerden taslak açar.
+  draft:
+    needs: [version, mcp-package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mcp
+          path: packages
       - name: Release notes from CHANGELOG.md
         run: |
-          base="${GITHUB_REF_NAME#v}"
-          base="${base%%-*}"
-          awk -v ver="$base" '
+          awk -v ver="$VERSION" '
             /^## \[/ { if (found) exit; if (index($0, "[" ver "]")) { found = 1; next } }
             found { print }
           ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
-            echo "::error::CHANGELOG.md has no section for $base"
-            exit 1
-          fi
+          cat >> notes.md <<'EOF'
 
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+          ### Assets
+          - `yazit-mcp.tgz` / `yazit-mcp.zip`: the MCP server for assistants (Node.js 18+). A running
+            Yazit backend also serves them under `/mcp/`.
+
+          Each file's SHA-256 checksum is attached.
+          EOF
+      - name: Create draft release
+        working-directory: packages
         run: |
-          flags=""
-          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Yazit $GITHUB_REF_NAME" \
-            --notes-file notes.md \
-            --draft \
-            $flags \
-            mcp-server/dist/yazit-mcp.tgz \
-            mcp-server/dist/yazit-mcp.zip
+          files=()
+          for file in yazit-mcp.tgz yazit-mcp.zip; do
+            sha256sum "$file" > "$file.sha256"
+            cat "$file.sha256"
+            files+=("$file" "$file.sha256")
+          done
+          gh release create "v$VERSION" "${files[@]}" \
+            --draft --target "$GITHUB_SHA" --title "Yazit $VERSION" --notes-file ../notes.md

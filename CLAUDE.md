@@ -42,7 +42,7 @@ py -m pip install -r requirements-dev.txt && py -m pytest   # API / versiyonlama
 py -m scripts.export_sample_code <out_dir>        # örnek projenin üretilmiş kodunu diske yazar (CI C++ derlemesi)
 ```
 DB yolu `YAZIT_DATABASE_URL` ile değişir (varsayılan `sqlite:///./idl.db`); testler ve export betiği geçici DB kullanır.
-CI (`.github/workflows/ci.yml`): frontend/MCP build, test-agent sözdizimi, pytest, üretilen C++'ın Linux + Windows'ta derlenmesi. `v*` tag'i `release.yml` ile CHANGELOG bölümünden **taslak** GitHub Release açar (tag ile paket sürümleri aynı olmalı); kontrol edilip GitHub'dan elle yayınlanır.
+CI (`.github/workflows/ci.yml`): frontend/MCP build, test-agent sözdizimi, pytest, üretilen C++'ın Linux + Windows'ta derlenmesi. Release: Actions → **Release** → Run workflow (yalnızca `main`). Sürümleri (frontend / mcp-server / test-agent `package.json`, `backend/app/main.py`), CHANGELOG bölümünü ve tag/release'in olmadığını kontrol eder, CI'ı `workflow_call` ile yeniden koşar, MCP paketini derler ve CHANGELOG'dan **taslak** release açar (`--target` commit'i; tag yok). Taslak GitHub'dan elle yayınlanınca `v<sürüm>` tag'i oluşur. Yeni sürüm için önce bu dört sürümü ve CHANGELOG'u güncelle.
 `create_user`'ı `py scripts/create_user.py` şeklinde çalıştırma — `app` paketi import edilemez (`ModuleNotFoundError`). `-m` ile çalıştırınca `backend/` sys.path'e girer.
 
 ### Frontend

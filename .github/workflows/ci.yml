@@ -5,9 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:   # Release workflow'u yayından önce aynı kontrolleri koşar
 
+# Release'ten çağrılınca github.workflow "Release" olur; push'taki CI ile birbirini iptal etmezler
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
