@@ -16,9 +16,6 @@ from app.versioning.service import (
     RestoreError, discard_preview, draft_info, latest_version, project_custom_types, restore_interface,
 )
 
-# Versiyon numarası el sıkışmada uint16 olarak gider; 0 taslağı belirtir
-MAX_VERSION_NUMBER = 0xFFFF
-
 router = APIRouter(
     prefix="/projects/{project_id}/interfaces/{interface_id}/versions",
     tags=["versions"],
@@ -173,8 +170,6 @@ def create_version(
             status_code=422,
             detail=f"Versiyon numarası {latest if latest is not None else 0}'dan büyük olmalı",
         )
-    if number > MAX_VERSION_NUMBER:
-        raise HTTPException(status_code=422, detail=f"Versiyon numarası en fazla {MAX_VERSION_NUMBER} olabilir")
 
     v = InterfaceVersion(
         interface_id=iface.id,

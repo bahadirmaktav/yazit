@@ -1,33 +1,27 @@
 """
 Kod üretim motoru.
 
-Girdi, bileşenin arayüzlerinin sözleşmeleridir (InterfaceSource; güncel halden ya da
-bir proje sürümündeki versiyon snapshot'larından). Bir bileşen için:
-  - Serializer.hpp, ServiceLink.hpp (kanal başına servis yönlendirme + sözleşme el sıkışması)
-  - Types.hpp             (arayüzlerin kullandığı custom tipler)
-  - {Local}_{Remote}_{Service}.hpp/.cpp     (servis sınıfı + versiyon sabitleri)
-  - I{Local}_{Remote}_{Service}Sender/Receiver.hpp
-  - CMakeLists.txt, example.cpp, yazit-versions.json
+Bir bileşen için:
+  - Types.hpp             (proje genelinde custom tipler)
+  - {Server}_{Client}_{Service}.hpp/.cpp   (servis sınıfı)
+  - I{Server}_{Client}_{Service}Handler.hpp (handler interface)
+  - CMakeLists.txt
+  - example.cpp
 """
 
 from __future__ import annotations
 
 import io
-import json
 import zipfile
-from dataclasses import dataclass
-from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
 
 from jinja2 import Environment, StrictUndefined
 
-from app.models.models import CustomTypeKind, MessageDirection
-from app.versioning.contract import canonical_json
-
-# Parametre ve tip alanları sözleşmeden kurulan SimpleNamespace nesneleridir
-# (Parameter/TypeField ile aynı öznitelik adları).
-Parameter = Any
-TypeField = Any
+from app.models.models import (
+    Component, CustomType, CustomTypeKind, Interface,
+    Message, MessageDirection, Parameter, Project, Service, TypeField,
+)
 
 # ---------------------------------------------------------------------------
 # BITFIELD hesaplama yardımcıları
@@ -367,10 +361,9 @@ class I{{ class_name }}Sender {
 public:
     virtual ~I{{ class_name }}Sender() = default;
 
-    // Outgoing message interface. Returns false when the message was not sent
-    // (contract handshake not completed / mismatched, or channel not connected).
+    // Outgoing message interface
     {% for msg in outgoing_messages %}
-    virtual bool send{{ msg.name }}({{ msg.params | join(", ") }}) = 0;
+    virtual void send{{ msg.name }}({{ msg.params | join(", ") }}) = 0;
     {% endfor %}
 };
 """
@@ -408,334 +401,36 @@ public:
 _SERVICE_HPP = """\
 #pragma once
 
-#include "ServiceLink.hpp"
 #include "I{{ class_name }}Sender.hpp"
 #include "I{{ class_name }}Receiver.hpp"
+#include <yazit/IChannel.hpp>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
 
-{% if svc.version == 0 %}
-// WARNING: generated from unsaved interface changes (version 0 = draft).
-// Save a version in Yazit and regenerate before shipping this code.
-{% endif %}
 class {{ class_name }} : public I{{ class_name }}Sender {
 public:
-    // Interface contract this code was generated from. It is sent to the peer
-    // when the channel connects (see ServiceLink.hpp); data is exchanged only
-    // when both sides carry the same contract hash.
-    static constexpr const char* kLocalComponent   = "{{ svc.local_name }}";
-    static constexpr const char* kRemoteComponent  = "{{ svc.remote_name }}";
-    static constexpr const char* kInterfaceName    = "{{ svc.interface_name }}";
-    static constexpr const char* kServiceName      = "{{ svc.service_name }}";
-    static constexpr uint16_t    kInterfaceVersion = {{ svc.version }};  // 0 = unsaved draft
-    static constexpr const char* kContractHash     = "{{ svc.contract_hash }}";
-
-    // link: the ServiceLink of the channel that connects to {{ svc.remote_name }}.
-    // Every service talking over that channel attaches to the same link.
-    {{ class_name }}(std::shared_ptr<ServiceLink> link,
+    {{ class_name }}(std::shared_ptr<yazit::IChannel> channel,
                      I{{ class_name }}Receiver& receiver);
-    ~{{ class_name }}() override;
 
-    {{ class_name }}(const {{ class_name }}&) = delete;
-    {{ class_name }}& operator=(const {{ class_name }}&) = delete;
-
-    // True once the peer's handshake carried the same contract hash.
-    bool contractVerified() const { return endpoint_.verified.load(); }
-
-    // Outgoing messages — call these to send data to the remote side.
-    // They return false (and log the reason) until the contract is verified.
+    // Outgoing messages — call these to send data to the remote side
     {% for msg in outgoing_messages %}
-    bool send{{ msg.name }}({{ msg.params | join(", ") }}) override;
+    void send{{ msg.name }}({{ msg.params | join(", ") }}) override;
     {% endfor %}
 
 private:
-    void handleMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
+    void handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data);
 
-    std::shared_ptr<ServiceLink> link_;
+    std::shared_ptr<yazit::IChannel> channel_;
     I{{ class_name }}Receiver& receiver_;
-    ServiceLink::Endpoint endpoint_;
 
     // Message type identifiers used in the framing header
     {% for msg in all_messages %}
     static constexpr uint16_t k{{ msg.name }}Id = {{ msg.id }};
     {% endfor %}
-};
-"""
-
-# ---------------------------------------------------------------------------
-# Template: ServiceLink.hpp
-# ---------------------------------------------------------------------------
-
-_LINK_HPP = """\
-#pragma once
-
-#include "Serializer.hpp"
-
-#include <yazit/IChannel.hpp>
-
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <functional>
-#include <iostream>
-#include <iterator>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <string>
-#include <utility>
-#include <vector>
-
-// One ServiceLink per channel. Every generated service that talks over the
-// channel attaches to it. The link owns the channel's message and state
-// handlers, routes incoming frames to the right service and runs the contract
-// handshake. Close the channel before destroying the link and its services.
-//
-// Contract handshake: when the channel connects, each attached service sends
-// one frame (message id kHandshakeMsgId) with its contract. A service exchanges
-// data only after the peer's frame for the same interface/service has arrived
-// with an equal contract hash. Until then incoming data is dropped, send*()
-// returns false and the reason goes to the log handler.
-//
-// Handshake payload (big-endian, Serializer.hpp encoding):
-//   uint8  protocol        kHandshakeProtocol
-//   string interface_name
-//   string service
-//   uint16 version         interface version, 0 = generated from unsaved changes
-//   string contract_hash   sha256 (hex) of the interface contract
-
-constexpr uint16_t kHandshakeMsgId    = 0xFF00;
-constexpr uint8_t  kHandshakeProtocol = 2;
-
-struct ServiceContract {
-    const char* interface_name = "";
-    const char* service        = "";
-    uint16_t    version        = 0;
-    const char* contract_hash  = "";
-};
-
-class ServiceLink {
-public:
-    using StateHandler   = yazit::IChannel::StateHandler;
-    using LogHandler     = std::function<void(const std::string&)>;
-    using MessageHandler = yazit::IChannel::MessageHandler;
-
-    // Per-service registration, owned by the generated service.
-    struct Endpoint {
-        ServiceContract       contract;
-        std::vector<uint16_t> incoming_ids;
-        MessageHandler        on_message;
-        std::atomic<bool>     verified{false};
-        std::string           problem;  // mismatch reason (guarded by the link), empty while pending
-    };
-
-    explicit ServiceLink(std::shared_ptr<yazit::IChannel> channel)
-        : channel_(std::move(channel))
-    {
-        channel_->setMessageHandler(
-            [this](uint16_t t, const std::vector<uint8_t>& d) { onFrame_(t, d); });
-        channel_->setStateHandler(
-            [this](yazit::ChannelState s) { onState_(s); });
-    }
-
-    ~ServiceLink()
-    {
-        channel_->setMessageHandler(nullptr);
-        channel_->setStateHandler(nullptr);
-    }
-
-    ServiceLink(const ServiceLink&) = delete;
-    ServiceLink& operator=(const ServiceLink&) = delete;
-
-    const std::shared_ptr<yazit::IChannel>& channel() const { return channel_; }
-
-    // The link owns the channel's state handler: register your own callback here.
-    void setStateHandler(StateHandler handler)
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        stateHandler_ = std::move(handler);
-    }
-
-    // Receives handshake results and refused messages. Default: std::cerr.
-    void setLogHandler(LogHandler handler)
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        logHandler_ = std::move(handler);
-    }
-
-    // --- Used by the generated services ---
-
-    void attach(Endpoint* ep)
-    {
-        bool have_peer = false;
-        Peer peer;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            endpoints_.push_back(ep);
-            for (uint16_t id : ep->incoming_ids)
-                routes_[id] = ep;
-            auto it = peers_.find(key_(ep->contract.interface_name, ep->contract.service));
-            if (it != peers_.end()) { have_peer = true; peer = it->second; }
-        }
-        // Attached after the channel connected: introduce ourselves now
-        if (channel_->state() == yazit::ChannelState::Connected)
-            sendHandshake_(*ep);
-        if (have_peer)
-            verify_(*ep, peer);
-    }
-
-    void detach(Endpoint* ep)
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        endpoints_.erase(std::remove(endpoints_.begin(), endpoints_.end(), ep), endpoints_.end());
-        for (auto it = routes_.begin(); it != routes_.end();)
-            it = it->second == ep ? routes_.erase(it) : std::next(it);
-    }
-
-    // True when the endpoint may exchange data; otherwise logs why `action` was refused.
-    bool ready(Endpoint& ep, const std::string& action)
-    {
-        if (ep.verified.load())
-            return true;
-        std::string problem;
-        { std::lock_guard<std::mutex> lk(mu_); problem = ep.problem; }
-        log_(label_(ep) + ": " + action + " refused - "
-             + (problem.empty() ? "contract handshake with the peer has not completed" : problem));
-        return false;
-    }
-
-    bool send(uint16_t type, const std::vector<uint8_t>& payload) { return channel_->send(type, payload); }
-
-private:
-    struct Peer { uint16_t version = 0; std::string hash; };
-
-    static std::string key_(const std::string& iface, const std::string& service) { return iface + "/" + service; }
-    static std::string label_(const Endpoint& ep) { return key_(ep.contract.interface_name, ep.contract.service); }
-    static std::string version_(uint16_t v) { return v == 0 ? std::string("draft") : "v" + std::to_string(v); }
-
-    void onState_(yazit::ChannelState state)
-    {
-        std::vector<Endpoint*> eps;
-        StateHandler h;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            peers_.clear();
-            for (Endpoint* ep : endpoints_) { ep->verified = false; ep->problem.clear(); }
-            eps = endpoints_;
-            h = stateHandler_;
-        }
-        if (state == yazit::ChannelState::Connected)
-            for (Endpoint* ep : eps)
-                sendHandshake_(*ep);
-        if (h) h(state);
-    }
-
-    void sendHandshake_(const Endpoint& ep)
-    {
-        std::vector<uint8_t> v;
-        write_be(v, kHandshakeProtocol);
-        write_string(v, ep.contract.interface_name);
-        write_string(v, ep.contract.service);
-        write_be(v, ep.contract.version);
-        write_string(v, ep.contract.contract_hash);
-        if (!channel_->send(kHandshakeMsgId, v))
-            log_(label_(ep) + ": could not send the contract handshake");
-    }
-
-    void onFrame_(uint16_t type, const std::vector<uint8_t>& data)
-    {
-        if (type == kHandshakeMsgId) {
-            onHandshake_(data);
-            return;
-        }
-        Endpoint* ep = nullptr;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            auto it = routes_.find(type);
-            if (it != routes_.end()) ep = it->second;
-        }
-        if (!ep) {
-            log_("incoming message " + std::to_string(type) + " dropped - no attached service handles it");
-            return;
-        }
-        if (ready(*ep, "incoming message " + std::to_string(type)))
-            ep->on_message(type, data);
-    }
-
-    void onHandshake_(const std::vector<uint8_t>& data)
-    {
-        std::string iface, service;
-        Peer peer;
-        try {
-            size_t off = 0;
-            const uint8_t protocol = read_be<uint8_t>(data, off);
-            if (protocol != kHandshakeProtocol) {
-                log_("peer handshake protocol " + std::to_string(protocol) + " is not supported (expected "
-                     + std::to_string(kHandshakeProtocol) + ") - regenerate the code on both sides");
-                return;
-            }
-            iface        = read_string(data, off);
-            service      = read_string(data, off);
-            peer.version = read_be<uint16_t>(data, off);
-            peer.hash    = read_string(data, off);
-        } catch (const DecodeError&) {
-            log_("malformed contract handshake dropped");
-            return;
-        }
-
-        Endpoint* ep = nullptr;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            peers_[key_(iface, service)] = peer;
-            for (Endpoint* e : endpoints_)
-                if (iface == e->contract.interface_name && service == e->contract.service) { ep = e; break; }
-        }
-        if (ep)
-            verify_(*ep, peer);
-        else
-            log_(key_(iface, service) + ": peer offers this service, no local service attached");
-    }
-
-    void verify_(Endpoint& ep, const Peer& peer)
-    {
-        const bool ok = peer.hash == ep.contract.contract_hash;
-        std::string line;
-        if (ok) {
-            line = label_(ep) + ": contract verified with peer " + version_(peer.version);
-        } else {
-            const uint16_t local = ep.contract.version;
-            line = label_(ep) + ": contract mismatch - local " + version_(local)
-                 + " (" + std::string(ep.contract.contract_hash).substr(0, 8) + "), peer "
-                 + version_(peer.version) + " (" + peer.hash.substr(0, 8) + ")";
-            if (local != 0 && peer.version != 0 && local != peer.version)
-                line += peer.version < local ? ", peer is older" : ", peer is newer";
-            line += "; data exchange blocked";
-        }
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            ep.problem = ok ? std::string() : line;
-        }
-        ep.verified = ok;
-        log_(line);
-    }
-
-    void log_(const std::string& line)
-    {
-        LogHandler h;
-        { std::lock_guard<std::mutex> lk(mu_); h = logHandler_; }
-        if (h) h(line);
-    }
-
-    std::shared_ptr<yazit::IChannel> channel_;
-    std::mutex mu_;
-    std::vector<Endpoint*> endpoints_;
-    std::map<uint16_t, Endpoint*> routes_;
-    std::map<std::string, Peer> peers_;  // peer handshakes received on this connection
-    StateHandler stateHandler_;
-    LogHandler logHandler_ = [](const std::string& line) { std::cerr << "[yazit] " << line << '\\n'; };
 };
 """
 
@@ -857,48 +552,38 @@ _SERVICE_CPP = """\
 #include "{{ class_name }}.hpp"
 #include "Serializer.hpp"
 
-#include <utility>
+#include <stdexcept>
 
 // ---------------------------------------------------------------------------
 
 {{ class_name }}::{{ class_name }}(
-    std::shared_ptr<ServiceLink> link,
+    std::shared_ptr<yazit::IChannel> channel,
     I{{ class_name }}Receiver& receiver)
-    : link_(std::move(link))
+    : channel_(std::move(channel))
     , receiver_(receiver)
 {
-    endpoint_.contract = {kInterfaceName, kServiceName, kInterfaceVersion, kContractHash};
-    endpoint_.incoming_ids = { {% for msg in incoming_messages %}k{{ msg.name }}Id{{ ", " if not loop.last }}{% endfor %} };
-    endpoint_.on_message = [this](uint16_t t, const std::vector<uint8_t>& d) {
-        handleMessage_(t, d);
-    };
-    link_->attach(&endpoint_);
-}
-
-{{ class_name }}::~{{ class_name }}()
-{
-    link_->detach(&endpoint_);
+    channel_->setMessageHandler(
+        [this](uint16_t t, const std::vector<uint8_t>& d) {
+            handleRawMessage_(t, d);
+        });
 }
 
 // --- Outgoing messages ---
 
 {% for msg in outgoing_messages %}
-bool {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
+void {{ class_name }}::send{{ msg.name }}({{ msg.params | join(", ") }})
 {
-    if (!link_->ready(endpoint_, "send{{ msg.name }}"))
-        return false;
     std::vector<uint8_t> payload;
     {% for p in msg.raw_params %}
     {{ p | serialize_expr }}
     {% endfor %}
-    return link_->send(k{{ msg.name }}Id, payload);
+    channel_->send(k{{ msg.name }}Id, payload);
 }
 
 {% endfor %}
 // --- Incoming message dispatch ---
 
-// Called by the link for this service's message ids once the contract is verified.
-void {{ class_name }}::handleMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
+void {{ class_name }}::handleRawMessage_(uint16_t msg_type, const std::vector<uint8_t>& data)
 {
     {% if incoming_messages %}
     {% if not (incoming_messages | selectattr('raw_params') | list) %}
@@ -985,7 +670,7 @@ _EXAMPLE_CPP = """\
 // class Mock{{ svc.class_name }} : public I{{ svc.class_name }}Sender {
 // public:
 //     {% for msg in svc.outgoing_messages %}
-//     MOCK_METHOD(bool, send{{ msg.name }}, ({{ msg.params | join(", ") }}), (override));
+//     MOCK_METHOD(void, send{{ msg.name }}, ({{ msg.params | join(", ") }}), (override));
 //     {% endfor %}
 // };
 {% endfor %}
@@ -1016,29 +701,27 @@ public:
 
 int main()
 {
-    // One channel per peer component. Wrap it in a ServiceLink; every service
-    // that talks to that peer attaches to the same link (they share the channel).
-    // Use TcpClientChannel / TcpServerChannel or your own yazit::IChannel.
-{% for remote, svcs in services | groupby("remote_name") %}
-    {% set n = loop.index %}
+    // TODO: replace with your actual channel setup.
+    // Client side example:
+    //   auto channel = std::make_shared<yazit::TcpClientChannel>("127.0.0.1", PORT);
+    //   channel->setReconnectInterval(std::chrono::seconds(2));
+    //
+    // Server side example:
+    //   auto channel = std::make_shared<yazit::TcpServerChannel>(PORT);
 
-    // --- {{ remote }} ---
-    // auto channel_{{ n }} = std::make_shared<yazit::TcpClientChannel>("127.0.0.1", PORT);
-    // channel_{{ n }}->setReconnectInterval(std::chrono::seconds(2));
-    //   or: auto channel_{{ n }} = std::make_shared<yazit::TcpServerChannel>(PORT);
-    // auto link_{{ n }} = std::make_shared<ServiceLink>(channel_{{ n }});
-    {% for svc in svcs %}
-    // My{{ svc.class_name }}Receiver receiver_{{ n }}_{{ loop.index }};
-    // {{ svc.class_name }} svc_{{ n }}_{{ loop.index }}(link_{{ n }}, receiver_{{ n }}_{{ loop.index }});  // v{{ svc.version }}, hash {{ svc.contract_hash[:8] }}
-    {% endfor %}
-    // channel_{{ n }}->open();
-    {% for svc in svcs %}
-    {% set i = loop.index %}
+    //
+    // Or use your own transport: any class implementing yazit::IChannel works.
+
+    std::shared_ptr<yazit::IChannel> channel; // replace with TcpClientChannel, TcpServerChannel or your own IChannel
+
+    {% for svc in services %}
+    My{{ svc.class_name }}Receiver receiver_{{ loop.index }};
+    {{ svc.class_name }} svc_{{ loop.index }}(channel, receiver_{{ loop.index }});
+    // channel->open();
     {% for msg in svc.outgoing_messages %}
-    // svc_{{ n }}_{{ i }}.send{{ msg.name }}(/* args */);  // false until the contract is verified
+    // svc_{{ loop.index }}.send{{ msg.name }}(/* args */);
     {% endfor %}
     {% endfor %}
-{% endfor %}
 
     return 0;
 }
@@ -1050,33 +733,11 @@ int main()
 # ---------------------------------------------------------------------------
 
 @dataclass
-class InterfaceSource:
-    """Kod üretiminin girdisi: bir arayüzün sözleşmesi ve versiyon bilgisi.
-
-    Güncel halden üretimde sözleşme DB'den o an kurulur; sürümden üretimde
-    versiyon snapshot'ından gelir. Üretici yalnızca sözleşmeyi okur, böylece iki
-    yol aynı kodu verir.
-    """
-    contract: Dict[str, Any]
-    version: int          # 0 = kaydedilmemiş taslak
-    version_date: str     # UTC ISO-8601, taslakta ""
-    contract_hash: str
-
-
-class TypeConflictError(Exception):
-    """Bileşenin arayüzleri aynı adlı bir tipi farklı tanımlarla kullanıyor."""
-
-    def __init__(self, conflicts: List[Dict[str, Any]]):
-        super().__init__("type conflict")
-        self.conflicts = conflicts   # [{"type": ad, "interfaces": [arayüz adları]}]
-
-
-@dataclass
 class MsgInfo:
     name: str
     id: int
     params: List[str]       # cpp_param string listesi
-    raw_params: List[Any]
+    raw_params: List[Parameter]
 
 
 @dataclass
@@ -1084,13 +745,6 @@ class SvcInfo:
     class_name: str
     outgoing_messages: List[MsgInfo]
     incoming_messages: List[MsgInfo]
-    local_name: str = ""
-    remote_name: str = ""
-    interface_name: str = ""
-    service_name: str = ""
-    version: int = 0
-    version_date: str = ""
-    contract_hash: str = ""
 
     @property
     def all_messages(self) -> List[MsgInfo]:
@@ -1098,125 +752,56 @@ class SvcInfo:
 
 
 # ---------------------------------------------------------------------------
-# Sözleşme → üretici modeli
-# ---------------------------------------------------------------------------
-
-def _param_ns(p: Dict[str, Any]) -> SimpleNamespace:
-    return SimpleNamespace(name=p["name"], type_name=p["type"],
-                           collection_kind=p.get("collection"), array_size=p.get("array_size"))
-
-
-def _type_ns(t: Dict[str, Any], idx: int) -> SimpleNamespace:
-    kind = CustomTypeKind(t["kind"])
-    fields = []
-    for order, f in enumerate(t["fields"]):
-        fields.append(SimpleNamespace(
-            name=f["name"],
-            order=order,
-            type_name=f.get("type"),
-            collection_kind=f.get("collection"),
-            array_size=f.get("array_size"),
-            default_value=f.get("default"),
-            int_value=f.get("value"),
-            bit_width=f.get("bit_width"),
-        ))
-    return SimpleNamespace(id=idx, name=t["name"], kind=kind, base_type=t.get("base_type"), fields=fields)
-
-
-def merge_contract_types(contracts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Sözleşmelerdeki tip tanımlarını birleştirir; bağımlılık sırasıyla döner.
-
-    Aynı adlı tip farklı sözleşmelerde farklı tanımlanmışsa (ör. sürümde iki arayüz
-    ortak bir struct'ın farklı versiyonlarını kullanıyorsa) TypeConflictError.
-    """
-    defs: Dict[str, Dict[str, Any]] = {}
-    variants: Dict[str, Dict[str, List[str]]] = {}
-    for c in contracts:
-        for t in c.get("types", []):
-            key = canonical_json(t)
-            variants.setdefault(t["name"], {}).setdefault(key, []).append(c["interface"]["name"])
-            defs.setdefault(t["name"], t)
-
-    conflicts = [
-        {"type": name, "interfaces": sorted({i for users in v.values() for i in users})}
-        for name, v in variants.items() if len(v) > 1
-    ]
-    if conflicts:
-        raise TypeConflictError(conflicts)
-
-    out: List[Dict[str, Any]] = []
-    done: set = set()
-
-    def visit(name: str, stack: set) -> None:
-        if name in done or name not in defs or name in stack:
-            return
-        stack.add(name)
-        t = defs[name]
-        if t["kind"] == "STRUCT":
-            for f in t["fields"]:
-                visit(f.get("type"), stack)
-        stack.discard(name)
-        done.add(name)
-        out.append(t)
-
-    for name in defs:
-        visit(name, set())
-    return out
-
-
-# ---------------------------------------------------------------------------
 # Ana üretim fonksiyonu
 # ---------------------------------------------------------------------------
 
 def _build_file_dict(
-    component_id: int,
-    component_name: str,
-    sources: List[InterfaceSource],
-    manifest: Optional[Dict[str, Any]] = None,
+    component: Component,
+    project: Project,
+    interfaces: List[Interface],
+    custom_types: List[CustomType],
 ) -> Dict[str, str]:
     services_info: List[SvcInfo] = []
 
-    for src in sources:
-        c = src.contract
-        comp_a, comp_b = c["component_a"], c["component_b"]
-        this_is_a = (component_id == comp_a["id"])
-        local_comp  = comp_a if this_is_a else comp_b
-        remote_comp = comp_b if this_is_a else comp_a
+    for iface in interfaces:
+        comp_a = iface.component_a
+        comp_b = iface.component_b
+        this_is_a = (component.id == comp_a.id)
 
-        for svc in c["services"]:
-            class_name = f"{local_comp['name']}_{remote_comp['name']}_{svc['name']}"
+        for svc in iface.services:
+            local_comp  = comp_a if this_is_a else comp_b
+            remote_comp = comp_b if this_is_a else comp_a
+            class_name  = f"{local_comp.name}_{remote_comp.name}_{svc.name}"
+
             outgoing: List[MsgInfo] = []
             incoming: List[MsgInfo] = []
 
-            for msg in svc["messages"]:
-                a_sends = (msg["direction"] == MessageDirection.A_TO_B.value)
-                params = [_param_ns(p) for p in msg["params"]]
+            for msg in svc.messages:
+                a_sends = (msg.direction == MessageDirection.A_TO_B)
+                this_sends = (this_is_a == a_sends)
+
                 info = MsgInfo(
-                    name=msg["name"],
-                    id=msg["id"],
-                    params=[cpp_param(p) for p in params],
-                    raw_params=params,
+                    name=msg.name,
+                    id=msg.id,
+                    params=[cpp_param(p) for p in msg.parameters],
+                    raw_params=list(msg.parameters),
                 )
-                (outgoing if this_is_a == a_sends else incoming).append(info)
+                if this_sends:
+                    outgoing.append(info)
+                else:
+                    incoming.append(info)
 
             services_info.append(SvcInfo(
                 class_name=class_name,
                 outgoing_messages=outgoing,
                 incoming_messages=incoming,
-                local_name=local_comp["name"],
-                remote_name=remote_comp["name"],
-                interface_name=c["interface"]["name"],
-                service_name=svc["name"],
-                version=src.version,
-                version_date=src.version_date,
-                contract_hash=src.contract_hash,
             ))
 
-    # Yalnızca bu bileşenin arayüzlerinin kullandığı tipler, bağımlılık sırasıyla
-    custom_types = [_type_ns(t, i) for i, t in enumerate(merge_contract_types([s.contract for s in sources]))]
+    # Insertion order (id ascending) guarantees dependency-safe declaration order.
+    custom_types = sorted(custom_types, key=lambda ct: ct.id)
 
     has_custom_types = bool(custom_types)
-    prefix = component_name
+    prefix = component.name
     files: Dict[str, str] = {}
 
     custom_type_kinds = {ct.name: ct.kind.value for ct in custom_types}
@@ -1250,7 +835,6 @@ def _build_file_dict(
             bitfield_infos_map[ct.id] = infos
 
     files[f"{prefix}/Serializer.hpp"] = _SERIALIZER_HPP
-    files[f"{prefix}/ServiceLink.hpp"] = _LINK_HPP
 
     if has_custom_types:
         files[f"{prefix}/Types.hpp"] = _env.from_string(_TYPES_HPP).render(
@@ -1262,7 +846,6 @@ def _build_file_dict(
 
     for svc in services_info:
         ctx = dict(
-            svc=svc,
             class_name=svc.class_name,
             has_custom_types=has_custom_types,
             outgoing_messages=svc.outgoing_messages,
@@ -1275,28 +858,25 @@ def _build_file_dict(
         files[f"{prefix}/{svc.class_name}.cpp"] = _env.from_string(_SERVICE_CPP).render(**ctx)
 
     files[f"{prefix}/CMakeLists.txt"] = _env.from_string(_CMAKE).render(
-        component_name=component_name,
+        component_name=component.name,
         services=services_info,
     )
     files[f"{prefix}/example.cpp"] = _env.from_string(_EXAMPLE_CPP).render(
-        component_name=component_name,
+        component_name=component.name,
         services=services_info,
         has_custom_types=has_custom_types,
     )
-
-    if manifest is not None:
-        files[f"{prefix}/yazit-versions.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
     return files
 
 
 def generate_zip(
-    component_id: int,
-    component_name: str,
-    sources: List[InterfaceSource],
-    manifest: Optional[Dict[str, Any]] = None,
+    component: Component,
+    project: Project,
+    interfaces: List[Interface],
+    custom_types: List[CustomType],
 ) -> bytes:
-    files = _build_file_dict(component_id, component_name, sources, manifest)
+    files = _build_file_dict(component, project, interfaces, custom_types)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for path, content in files.items():
@@ -1305,10 +885,10 @@ def generate_zip(
 
 
 def generate_preview(
-    component_id: int,
-    component_name: str,
-    sources: List[InterfaceSource],
-    manifest: Optional[Dict[str, Any]] = None,
+    component: Component,
+    project: Project,
+    interfaces: List[Interface],
+    custom_types: List[CustomType],
 ) -> List[Dict[str, str]]:
-    files = _build_file_dict(component_id, component_name, sources, manifest)
+    files = _build_file_dict(component, project, interfaces, custom_types)
     return [{"name": path, "content": content} for path, content in files.items()]

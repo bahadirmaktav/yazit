@@ -104,8 +104,6 @@ class InterfaceOut(BaseModel):
     has_draft_changes: bool = True
     # En son versiyonun kayıt zamanı (UTC ISO-8601, yoksa None)
     latest_version_date: Optional[str] = None
-    # Güncel halin sözleşme hash'i (test ajanının el sıkışması bununla yapılır)
-    contract_hash: str = ""
 
     model_config = {"from_attributes": True}
 
