@@ -695,6 +695,16 @@ export default function TestToolRunnerPage() {
         status: p.status === 'passed' ? 'passed' : 'failed', params: step?.params ?? [], actual, size: num(p.size),
         missingReason: !actual && p.status !== 'passed' ? str(p.reason) || 'zaman aşımı' : undefined,
       })
+    } else if (evt.event === 'run.link.contract') {
+      const view = (v: unknown) => {
+        const o = v && typeof v === 'object' ? v as Record<string, unknown> : null
+        return o ? { version: num(o.version) ?? 0, hash: str(o.hash) } : null
+      }
+      const status = p.status === 'matched' || p.status === 'mismatched' || p.status === 'no_response' ? p.status : 'unknown_interface'
+      logEntries.push({
+        kind: 'contract', key, ts: evt.ts, runId, interfaceName: str(p.interface), peerName: plan ? componentName(plan.componentId) : '',
+        status, local: view(p.local), peer: view(p.peer),
+      })
     } else if (evt.event === 'run.message.observed') {
       const messageId = num(p.observedMessageId)
       const expected = num(p.expectedMessageId)
@@ -709,15 +719,19 @@ export default function TestToolRunnerPage() {
   const logQ = logQuery.trim().toLocaleLowerCase('tr')
   const shownLogEntries = logEntries.filter((e) => {
     if (logOnlyFailed) {
-      const bad = e.kind === 'run' ? e.status === 'failed' : e.status === 'failed' || e.direction === 'UNEXPECTED'
+      const bad = e.kind === 'run' ? e.status === 'failed'
+        : e.kind === 'contract' ? e.status !== 'matched'
+        : e.status === 'failed' || e.direction === 'UNEXPECTED'
       if (!bad) return false
     }
     if (!logQ) return true
-    const text = e.kind === 'run' ? e.title : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
+    const text = e.kind === 'run' ? e.title
+      : e.kind === 'contract' ? `${e.interfaceName} ${e.peerName}`
+      : `${e.serviceName}/${e.messageName} ${e.senderName} ${e.receiverName}`
     return text.toLocaleLowerCase('tr').includes(logQ)
   })
   const shownRawEvents = agentEvents.filter((e) => !logQ || `${e.event} ${JSON.stringify(e.payload ?? {})}`.toLocaleLowerCase('tr').includes(logQ))
-  const logFailedCount = logEntries.filter((e) => e.kind === 'message' && (e.status === 'failed' || e.direction === 'UNEXPECTED')).length
+  const logFailedCount = logEntries.filter((e) => (e.kind === 'message' && (e.status === 'failed' || e.direction === 'UNEXPECTED')) || (e.kind === 'contract' && e.status !== 'matched')).length
   const messageParameters = (messageId: number) =>
     (messagesByComponent[systemMeta[messageId]?.senderId ?? -1] ?? []).find((m) => m.id === messageId)?.parameters ?? []
 
@@ -948,9 +962,21 @@ export default function TestToolRunnerPage() {
       window.alert(`Bağlantı ayarlarında port eksik: ${missingPorts.map(componentName).join(', ')}`)
       return
     }
+    // Sözleşme kontrolü için güncel hash'ler (editörde yapılan değişiklikler de girsin)
+    let currentInterfaces = interfaces
+    try {
+      currentInterfaces = (await interfacesApi.list(pid)).data
+      setInterfaces(currentInterfaces)
+    } catch {
+      // eldeki listeyle devam et
+    }
     const links = peerIds.map((peerId) => {
       const cfg = configs[keyFor(componentId, peerId)]
-      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port) }
+      // Ajan, gerçek bileşenin göndereceği sözleşme mesajını bu bilgilerle cevaplar ve karşılaştırır
+      const contracts = currentInterfaces
+        .filter((i) => (i.component_a_id === componentId && i.component_b_id === peerId) || (i.component_a_id === peerId && i.component_b_id === componentId))
+        .map((i) => ({ interface: i.name, version: i.has_draft_changes ? 0 : i.latest_version ?? 0, hash: i.contract_hash }))
+      return { linkId: String(peerId), peerName: componentName(peerId), role: cfg.role, host: effectiveHost(cfg), port: Number(cfg.port), contracts }
     })
 
     const options = messagesByComponent[componentId] ?? []

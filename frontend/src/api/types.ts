@@ -28,6 +28,8 @@ export interface Interface {
   has_draft_changes: boolean
   /** En son versiyonun kayıt zamanı (UTC ISO-8601). */
   latest_version_date: string | null
+  /** Güncel halin sözleşme hash'i (sha256 hex) — üretilen koddaki kContract ile aynı */
+  contract_hash: string
 }
 
 // ---------------------------------------------------------------------------

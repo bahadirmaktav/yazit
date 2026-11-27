@@ -56,7 +56,20 @@ export type LogRun = {
   reason?: string
 }
 
-export type LogEntry = LogMessage | LogRun
+/** Ajanın bir linkteki arayüz sözleşmesi kontrolü (run.link.contract). */
+export type LogContract = {
+  kind: 'contract'
+  key: string
+  ts: string
+  runId: string
+  interfaceName: string
+  peerName: string
+  status: 'matched' | 'mismatched' | 'unknown_interface' | 'no_response'
+  local: { version: number; hash: string } | null
+  peer: { version: number; hash: string } | null
+}
+
+export type LogEntry = LogMessage | LogRun | LogContract
 
 
 const typeCls = 'font-mono text-brand-focus'
@@ -224,10 +237,45 @@ function RunDivider({ r }: { r: LogRun }) {
   )
 }
 
+const CONTRACT_STATUS = {
+  matched: { text: 'eşleşti', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500' },
+  mismatched: { text: 'uyuşmuyor', cls: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500' },
+  unknown_interface: { text: 'bilinmeyen arayüz', cls: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
+  no_response: { text: 'cevap yok', cls: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
+} as const
+
+const contractLabel = (c: { version: number; hash: string } | null) =>
+  c ? `${c.version ? `v${c.version}` : 'taslak'} · ${c.hash.slice(0, 12)}` : '—'
+
+function ContractRow({ c }: { c: LogContract }) {
+  const st = CONTRACT_STATUS[c.status]
+  const detail = c.status === 'no_response'
+    ? 'Bileşen sözleşme mesajına cevap vermedi (Permissive ya da eski üretilmiş kod olabilir)'
+    : `Test aracı ${contractLabel(c.local)} · ${c.peerName || 'bileşen'} ${contractLabel(c.peer)}`
+  return (
+    <div className="flex items-center gap-1.5 pl-1 pr-1.5 py-1.5" title={detail}>
+      <span className="font-mono text-[10px] text-ink-mute w-[52px] flex-shrink-0">{new Date(c.ts).toLocaleTimeString()}</span>
+      <span className={`h-4 w-1 rounded-full flex-shrink-0 ${st.bar}`} />
+      <span className="w-[13px] flex-shrink-0" />
+      <span className={`flex-shrink-0 px-1.5 py-px rounded text-[10px] font-semibold uppercase tracking-wide border ${st.cls}`}>Sözleşme</span>
+      <span className="text-sm text-ink flex-1 truncate">
+        {c.interfaceName} <span className="text-[11px] text-ink-mute">· {st.text}</span>
+      </span>
+      {c.status !== 'no_response' && (
+        <span className="flex-shrink-0 font-mono text-[10px] text-ink-mute whitespace-nowrap">
+          {c.status === 'mismatched' ? `${contractLabel(c.local)} ≠ ${contractLabel(c.peer)}` : contractLabel(c.peer)}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export default function MessageLog({ entries }: { entries: LogEntry[] }) {
   return (
     <div className="space-y-0.5">
-      {entries.map((e) => (e.kind === 'run' ? <RunDivider key={e.key} r={e} /> : <MessageRow key={e.key} m={e} />))}
+      {entries.map((e) => (e.kind === 'run'
+        ? <RunDivider key={e.key} r={e} />
+        : e.kind === 'contract' ? <ContractRow key={e.key} c={e} /> : <MessageRow key={e.key} m={e} />))}
     </div>
   )
 }
