@@ -1770,9 +1770,9 @@ export default function TestToolRunnerPage() {
           </button>
         </div>
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-edge flex-shrink-0">
-          <div className={segmentGroup}>
+          <div className={`${segmentGroup} flex-shrink-0 w-[232px]`}>
             {([['all', 'Tümü'], ['system', 'Sistem'], ['component', 'Bileşen']] as const).map(([key, label]) => (
-              <button key={key} onClick={() => setLibFilter(key)} className={segment(libFilter === key)}>{label}</button>
+              <button key={key} onClick={() => setLibFilter(key)} className={`${segment(libFilter === key)} px-3 whitespace-nowrap`}>{label}</button>
             ))}
           </div>
           <input
