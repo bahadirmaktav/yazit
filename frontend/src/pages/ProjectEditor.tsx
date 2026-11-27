@@ -37,7 +37,8 @@ function layoutPosition(index: number, total: number) {
 }
 
 const MIN_RIGHT_WIDTH  = 260
-const MAX_RIGHT_WIDTH  = 800
+/** Sağ panel bu kadar genişleyebilir: sol panelde en az bu kadar yer kalır. */
+const MIN_LEFT_WIDTH   = 400
 const MIN_BOTTOM_HEIGHT = 80
 const MAX_BOTTOM_HEIGHT = 280
 
@@ -57,7 +58,8 @@ export default function ProjectEditor() {
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
 
   // Panel boyutları
-  const [rightWidth, setRightWidth]       = useState(MAX_RIGHT_WIDTH)
+  // null = sonuna kadar geniş (sol panel MIN_LEFT_WIDTH'e iner); pencere boyu değişince de öyle kalır
+  const [rightWidth, setRightWidth]       = useState<number | null>(null)
   const [bottomHeight, setBottomHeight]   = useState(MAX_BOTTOM_HEIGHT)
 
   // Resize drag state
@@ -66,6 +68,8 @@ export default function ProjectEditor() {
   const dragStartX  = useRef(0)
   const dragStartY  = useRef(0)
   const dragStartRW = useRef(500)
+  const mainRef     = useRef<HTMLDivElement>(null)
+  const rightRef    = useRef<HTMLDivElement>(null)
   const dragStartBH = useRef(130)
 
   // Right panel tabs
@@ -128,7 +132,9 @@ export default function ProjectEditor() {
     const onMouseMove = (e: MouseEvent) => {
       if (isResizingH.current) {
         const delta = dragStartX.current - e.clientX
-        setRightWidth(Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, dragStartRW.current + delta)))
+        const max = (mainRef.current?.clientWidth ?? window.innerWidth) - MIN_LEFT_WIDTH - 1
+        const next = dragStartRW.current + delta
+        setRightWidth(next >= max ? null : Math.max(MIN_RIGHT_WIDTH, next))
       }
       if (isResizingV.current) {
         const delta = dragStartY.current - e.clientY
@@ -152,7 +158,7 @@ export default function ProjectEditor() {
   const startHResize = (e: React.MouseEvent) => {
     isResizingH.current = true
     dragStartX.current  = e.clientX
-    dragStartRW.current = rightWidth
+    dragStartRW.current = rightRef.current?.offsetWidth ?? rightWidth ?? 0
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
     e.preventDefault()
@@ -235,7 +241,7 @@ export default function ProjectEditor() {
       </header>
 
       {/* Main area */}
-      <div className="flex flex-1 overflow-hidden">
+      <div ref={mainRef} className="flex flex-1 overflow-hidden">
 
         {/* ── Sol: Arayüz tanımlama + Tipler ───────────────────────────────── */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-white">
@@ -286,7 +292,11 @@ export default function ProjectEditor() {
         </div>
 
         {/* ── Sağ: Canvas + Alt panel ───────────────────────────────────────── */}
-        <div className="flex flex-col flex-shrink-0 overflow-hidden" style={{ width: rightWidth }}>
+        <div
+          ref={rightRef}
+          className="flex flex-col flex-shrink-0 overflow-hidden"
+          style={{ width: rightWidth ?? `calc(100% - ${MIN_LEFT_WIDTH + 1}px)`, maxWidth: `calc(100% - ${MIN_LEFT_WIDTH + 1}px)` }}
+        >
 
           {/* Sekmeler */}
           <div className={`flex items-center h-12 px-3 flex-shrink-0 bg-white ${PANEL_TONE.sky.head}`}>
