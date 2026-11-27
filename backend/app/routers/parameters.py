@@ -22,7 +22,7 @@ router = APIRouter(
 
 def _assert_message(
     project_id: int, interface_id: int, service_id: int, message_id: int,
-    user: User, db: Session,
+    user: User, db: Session, min_role: ProjectRole = ProjectRole.VIEWER,
 ) -> Message:
     require_project_role(project_id, user, db, min_role)
 
